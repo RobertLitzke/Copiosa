@@ -7,8 +7,9 @@ import com.copiosa.domain.conjugation.DrillItem
 
 /** One graded checkup answer, reduced to what lesson attribution needs. */
 data class CheckupAnswer(
-    val infinitive: String,
-    val cell: Cell,
+    /** The verb asked about; null for a question with no paradigm behind it. */
+    val infinitive: String?,
+    val cell: Cell?,
     val correct: Boolean,
     /**
      * How the cell was asked. A lesson that only ever taught the learner to *read* a form cannot be
@@ -16,6 +17,11 @@ data class CheckupAnswer(
      * on coordinates.
      */
     val direction: DrillDirection = DrillDirection.PRODUCE,
+    /**
+     * The lesson a hand-written question came from. When it is known there is nothing to infer: the
+     * answer is evidence about that lesson and no other.
+     */
+    val lessonId: String? = null,
 )
 
 /**
@@ -24,7 +30,7 @@ data class CheckupAnswer(
  *
  * An answer counts toward every lesson whose scope contains it, which is deliberate: the strong
  * preterites are taught in one lesson and exercised again by the contrast course, and a miss is
- * evidence about both.
+ * evidence about both. A hand-written question names its own lesson and counts toward that one only.
  */
 object CheckupBucketing {
 
@@ -35,20 +41,25 @@ object CheckupBucketing {
     ): Map<String, Double> {
         if (answers.isEmpty()) return emptyMap()
         val tallies = mutableMapOf<String, Pair<Int, Int>>() // lessonId -> (right, total)
+        val named = answers.mapNotNullTo(mutableSetOf()) { it.lessonId }
         for (lesson in course.lessons) {
             for (answer in answers) {
-                if (!lesson.scope.covers(answer, spec)) continue
+                val counts = answer.lessonId?.let { it == lesson.id } ?: lesson.scope.covers(answer, spec)
+                if (!counts) continue
                 val (right, total) = tallies[lesson.id] ?: (0 to 0)
                 tallies[lesson.id] = (right + if (answer.correct) 1 else 0) to (total + 1)
             }
         }
         return tallies
-            .filterValues { it.second >= MIN_EVIDENCE }
+            // A checkup has room for one or two questions per lesson, so a question that names its
+            // lesson is enough on its own; an inferred one needs company.
+            .filter { (lessonId, tally) -> lessonId in named || tally.second >= MIN_EVIDENCE }
             .mapValues { (_, tally) -> tally.first.toDouble() / tally.second }
     }
 
     /** Whether an answer falls inside this scope's coordinates. */
     private fun LessonScope.covers(answer: CheckupAnswer, spec: ConjugationSpec?): Boolean {
+        if (answer.cell == null || answer.infinitive == null) return false
         if (answer.cell.tense !in tenses) return false
         if (answer.direction !in directions) return false
         if (persons?.contains(answer.cell.person) == false) return false

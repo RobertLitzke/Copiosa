@@ -12,13 +12,14 @@ class CourseContentParserTest {
         val raw = """
             {"slots":[
               {"id":2,"items":[{"sentence":"Ayer ___ tarde.","options":["llegué","llego"],"answerIndex":0,
-               "explanation":"Ayer marks a finished event."}]},
+               "explanation":"Ayer marks a finished event.","translation":"I arrived late yesterday."}]},
               {"id":4,"items":[{"sentence":"___ mucho de niño.","options":["Leí","Leía"],"answerIndex":1}]}
             ]}
         """.trimIndent()
         val parsed = CourseContentParser.parse(raw)
         assertEquals(setOf(2, 4), parsed.keys)
         assertEquals("llegué", parsed.getValue(2).items.first().options.first())
+        assertEquals("I arrived late yesterday.", parsed.getValue(2).items.first().translation)
         assertEquals(1, parsed.getValue(4).items.first().answerIndex)
     }
 

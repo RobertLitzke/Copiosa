@@ -26,10 +26,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,29 +51,29 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.copiosa.R
 import com.copiosa.domain.conjugation.ConjugationSpec
-import com.copiosa.domain.conjugation.DrillItemCodec
 import com.copiosa.domain.conjugation.Person
 import com.copiosa.domain.conjugation.Tense
 import com.copiosa.domain.conjugation.VerbEntry
+import com.copiosa.domain.course.AuthoredSegment
 import com.copiosa.domain.course.ClozeSegment
 import com.copiosa.domain.course.ConjDrillSegment
 import com.copiosa.domain.course.CourseDefinition
 import com.copiosa.domain.course.DidacticSegment
 import com.copiosa.domain.course.ExamplesBlock
 import com.copiosa.domain.course.LessonBlock
+import com.copiosa.domain.course.LessonQuestions
 import com.copiosa.domain.course.LessonSegment
 import com.copiosa.domain.course.PiSegment
 import com.copiosa.domain.course.ProseBlock
 import com.copiosa.domain.course.ProseText
+import com.copiosa.domain.course.ReviewSegment
 import com.copiosa.domain.course.TableBlock
+import com.copiosa.domain.course.TypedSegment
 import com.copiosa.domain.course.WrapUpSegment
 import com.copiosa.ui.components.MarkdownText
 import com.copiosa.ui.components.SegmentProgress
 import com.copiosa.ui.components.inlineMarkup
-import com.copiosa.ui.conjugation.ConjugationDrillActivity
 import com.copiosa.ui.conjugation.label
-import com.copiosa.ui.routines.activities.ChoiceItem
-import com.copiosa.ui.routines.activities.MultipleChoiceActivity
 import com.copiosa.ui.theme.SourceSerif
 import kotlinx.coroutines.launch
 
@@ -89,6 +91,7 @@ fun LessonPlayerScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val voice = rememberLessonVoice(state.canSpeak, viewModel::clip)
     var confirmRestart by remember { mutableStateOf(false) }
 
     if (confirmRestart) {
@@ -126,7 +129,7 @@ fun LessonPlayerScreen(
                         .padding(horizontal = 20.dp)
                         .padding(top = 8.dp, bottom = 16.dp),
                 ) {
-                    SegmentContent(segment, state, viewModel, onExit)
+                    SegmentContent(segment, state, viewModel, voice, onExit)
                 }
             }
         }
@@ -208,100 +211,97 @@ private fun SegmentContent(
     segment: LessonSegment,
     state: LessonPlayerUi,
     viewModel: LessonPlayerViewModel,
+    voice: LessonVoice?,
     onExit: () -> Unit,
 ) {
-    when (segment) {
-        is DidacticSegment -> DidacticStep(segment, state, onContinue = viewModel::advance)
+    // Moving on stops whatever sentence is still being read out.
+    DisposableEffect(segment) { onDispose { voice?.stop() } }
 
-        is ConjDrillSegment -> {
-            val spec = state.spec
-            val items = remember(segment, spec) {
-                spec?.let { DrillItemCodec.decodeAll(segment.items, it) }.orEmpty()
-            }
-            if (spec == null || items.isEmpty()) {
-                LaunchedEffect(segment) { viewModel.advance() }
+    when (segment) {
+        is DidacticSegment -> DidacticStep(segment, state, voice, onContinue = { viewModel.advance(state.index) })
+
+        is ConjDrillSegment -> PracticeStep(segment, segment.warmUp, state, viewModel, voice)
+        is ClozeSegment -> PracticeStep(segment, segment.warmUp, state, viewModel, voice)
+        is TypedSegment -> PracticeStep(segment, segment.warmUp, state, viewModel, voice)
+        is PiSegment -> PracticeStep(segment, warmUp = false, state, viewModel, voice)
+
+        is ReviewSegment -> ReviewStep(state, voice, onDone = { viewModel.advance(state.index) })
+
+        is WrapUpSegment -> {
+            val extra = (state.extra as? AiRequest.Ready)?.value
+            if (extra != null) {
+                QuestionRunner(
+                    questions = extra,
+                    spec = state.spec,
+                    voice = voice,
+                    kicker = stringResource(R.string.lesson_extra_kicker),
+                    onAnswer = viewModel::onExtraAnswer,
+                    onComplete = viewModel::closeExtra,
+                    onLeave = viewModel::closeExtra,
+                )
             } else {
-                Column {
-                    if (segment.warmUp) {
-                        Text(
-                            stringResource(R.string.course_warm_up),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    ConjugationDrillActivity(
-                        items = items,
-                        spec = spec,
-                        onGrade = { item, form, grade, latencyMs ->
-                            viewModel.onDrillGrade(item, form, grade, latencyMs, segment.warmUp)
-                        },
-                        onComplete = viewModel::advance,
-                        showProgress = false,
-                    )
-                }
+                WrapUpStep(segment, state, viewModel, onExit)
             }
         }
-
-        is ClozeSegment -> ChoiceStep(
-            prompt = stringResource(R.string.routine_cloze_prompt),
-            sentences = segment.items.map { it.sentence },
-            items = segment.items.map { ChoiceItem(it.sentence, it.options, it.answerIndex, it.explanation) },
-            category = segment.category,
-            warmUp = segment.warmUp,
-            viewModel = viewModel,
-        )
-
-        is PiSegment -> ChoiceStep(
-            prompt = stringResource(R.string.routine_pi_prompt),
-            sentences = segment.items.map { it.sentence },
-            items = segment.items.map { ChoiceItem(it.sentence, it.options, it.answerIndex, it.explanation) },
-            category = segment.category,
-            viewModel = viewModel,
-        )
-
-        is WrapUpSegment -> WrapUpStep(segment, state, onFinish = { viewModel.finish(); onExit() })
     }
 }
 
-/** A cloze or PI beat: the shared runner, with the missed sentence reported for the wrap-up note. */
+/** Any segment that asks questions. The app checks every answer; nothing here is self-graded. */
 @Composable
-private fun ChoiceStep(
-    prompt: String,
-    sentences: List<String>,
-    items: List<ChoiceItem>,
-    category: String?,
+private fun PracticeStep(
+    segment: LessonSegment,
+    warmUp: Boolean,
+    state: LessonPlayerUi,
     viewModel: LessonPlayerViewModel,
-    warmUp: Boolean = false,
+    voice: LessonVoice?,
 ) {
-    Column {
-        // The same framing a warm-up drill gets: a course with no paradigm opens on items from
-        // earlier lessons rather than on conjugation cards, and the learner should be told so.
-        if (warmUp) {
-            Text(
-                stringResource(R.string.course_warm_up),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-            Spacer(Modifier.height(8.dp))
-        }
-        MultipleChoiceActivity(
-            prompt = prompt,
-            items = items,
-            onAnswer = { index, correct, ms ->
-                viewModel.onChoiceAnswer(correct, ms, category, sentences.getOrNull(index), warmUp)
-            },
-            onComplete = viewModel::advance,
-            // The player insets every segment alike; the runner must not inset again.
-            contentPadding = 0.dp,
-        )
+    val questions = remember(segment, state.spec) { LessonQuestions.of(segment, state.spec) }
+    if (questions.isEmpty()) {
+        LaunchedEffect(segment) { viewModel.advance(state.index) }
+        return
     }
+    QuestionRunner(
+        questions = questions,
+        spec = state.spec,
+        voice = voice,
+        kicker = if (warmUp) stringResource(R.string.course_warm_up) else null,
+        onAnswer = { question, result -> viewModel.onAnswer(question, result, warmUp) },
+        onComplete = { viewModel.advance(state.index) },
+    )
+}
+
+/**
+ * The questions missed this sitting, asked again before it ends. They are not scored a second time,
+ * and the learner can leave the step at any point.
+ */
+@Composable
+private fun ReviewStep(state: LessonPlayerUi, voice: LessonVoice?, onDone: () -> Unit) {
+    val questions = remember { state.missed.map { it.question }.distinctBy { it.key } }
+    if (questions.isEmpty()) {
+        LaunchedEffect(Unit) { onDone() }
+        return
+    }
+    QuestionRunner(
+        questions = questions,
+        spec = state.spec,
+        voice = voice,
+        kicker = stringResource(R.string.lesson_review_kicker),
+        onAnswer = { _, _ -> },
+        onComplete = onDone,
+        repeatMisses = true,
+        onLeave = onDone,
+    )
 }
 
 // --- didactic ---------------------------------------------------------------
 
 @Composable
-private fun DidacticStep(segment: DidacticSegment, state: LessonPlayerUi, onContinue: () -> Unit) {
+private fun DidacticStep(
+    segment: DidacticSegment,
+    state: LessonPlayerUi,
+    voice: LessonVoice?,
+    onContinue: () -> Unit,
+) {
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -331,7 +331,7 @@ private fun DidacticStep(segment: DidacticSegment, state: LessonPlayerUi, onCont
                     )
                 }
             }
-            segment.blocks.forEach { DidacticBlockView(it, state) }
+            segment.blocks.forEach { DidacticBlockView(it, state, voice) }
             Spacer(Modifier.height(4.dp))
         }
         Spacer(Modifier.height(12.dp))
@@ -352,7 +352,7 @@ private fun DidacticStep(segment: DidacticSegment, state: LessonPlayerUi, onCont
 }
 
 @Composable
-private fun DidacticBlockView(block: LessonBlock, state: LessonPlayerUi) {
+private fun DidacticBlockView(block: LessonBlock, state: LessonPlayerUi, voice: LessonVoice?) {
     val spec = state.spec
     when (block) {
         // The app's own markdown renderer, so authored `**bold**` / `*italic*` behave exactly as
@@ -378,27 +378,30 @@ private fun DidacticBlockView(block: LessonBlock, state: LessonPlayerUi) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             block.items.forEach { example ->
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        inlineMarkup(example.sentence),
-                        fontFamily = SourceSerif,
-                        fontSize = 17.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        example.gloss,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    example.note?.let {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            inlineMarkup(it, italicBase = true),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontStyle = FontStyle.Italic,
-                            color = MaterialTheme.colorScheme.tertiary,
+                            inlineMarkup(example.sentence),
+                            fontFamily = SourceSerif,
+                            fontSize = 17.sp,
+                            lineHeight = 24.sp,
+                            fontWeight = FontWeight.Medium,
                         )
+                        Text(
+                            example.gloss,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        example.note?.let {
+                            Text(
+                                inlineMarkup(it, italicBase = true),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontStyle = FontStyle.Italic,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
                     }
+                    voice?.let { SpeakButton(example.sentence, it) }
                 }
             }
         }
@@ -596,13 +599,23 @@ private fun ParadigmCell(
 // --- wrap-up ----------------------------------------------------------------
 
 @Composable
-private fun WrapUpStep(segment: WrapUpSegment, state: LessonPlayerUi, onFinish: () -> Unit) {
+private fun WrapUpStep(
+    segment: WrapUpSegment,
+    state: LessonPlayerUi,
+    viewModel: LessonPlayerViewModel,
+    onExit: () -> Unit,
+) {
+    // Finishing leaves the lesson, except when it completed the course: that is only known once the
+    // sitting is saved, and the learner should get to read it before pressing Finish again.
+    LaunchedEffect(state.recorded, state.graduated) {
+        if (state.recorded && !state.graduated) onExit()
+    }
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 stringResource(R.string.course_wrap_title),
@@ -618,28 +631,6 @@ private fun WrapUpStep(segment: WrapUpSegment, state: LessonPlayerUi, onFinish: 
             segment.summary?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodyLarge)
             }
-            // The diagnosis of this sitting's mistakes, fetched on arrival here. A sitting with
-            // nothing missed — or no model reachable — simply shows nothing.
-            val note = state.feedback ?: segment.feedback
-            when {
-                state.feedbackLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        stringResource(R.string.course_feedback_loading),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                !note.isNullOrBlank() -> Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
-                }
-            }
             if (state.graduated) {
                 Text(
                     stringResource(R.string.course_wrap_graduated),
@@ -647,9 +638,14 @@ private fun WrapUpStep(segment: WrapUpSegment, state: LessonPlayerUi, onFinish: 
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            if (state.missed.isNotEmpty()) MissedList(state.missed, state.spec)
+            if (!state.finished) AiExtras(state, viewModel)
+            Spacer(Modifier.height(4.dp))
         }
+        Spacer(Modifier.height(12.dp))
         Button(
-            onClick = onFinish,
+            onClick = if (state.graduated) onExit else viewModel::finish,
+            enabled = !state.finished || state.graduated,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -664,11 +660,91 @@ private fun WrapUpStep(segment: WrapUpSegment, state: LessonPlayerUi, onFinish: 
     }
 }
 
+/** Everything missed, with the right answer and what was given instead. */
+@Composable
+private fun MissedList(missed: List<MissedQuestion>, spec: ConjugationSpec?) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            stringResource(R.string.lesson_missed_heading),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.4.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        missed.distinctBy { it.question.key }.forEach { miss ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                QuestionLabel(miss.question, spec)
+                AnsweredSentence(miss.question, given = null, revealed = true, style = MaterialTheme.typography.titleMedium)
+                miss.given?.let {
+                    Text(
+                        stringResource(R.string.lesson_you_gave, it),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The two optional requests to the model. Shown only when one is configured, and run only on a tap. */
+@Composable
+private fun AiExtras(state: LessonPlayerUi, viewModel: LessonPlayerViewModel) {
+    if (!state.aiAvailable) return
+    val lesson = state.plan?.lessonId?.let { state.course?.lesson(it) } ?: return
+
+    if (state.missed.isNotEmpty()) {
+        when (val feedback = state.feedback) {
+            is AiRequest.Ready -> Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    inlineMarkup(feedback.value),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+
+            else -> AiButton(R.string.lesson_explain_mistakes, feedback, viewModel::explainMistakes)
+        }
+    }
+    if (lesson.segments.any { it is AuthoredSegment.LlmSlot }) {
+        AiButton(R.string.lesson_more_sentences, state.extra, viewModel::loadExtra)
+    }
+}
+
+@Composable
+private fun AiButton(label: Int, request: AiRequest<*>, onClick: () -> Unit) {
+    val loading = request is AiRequest.Loading
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedButton(onClick = onClick, enabled = !loading) {
+            if (loading) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(stringResource(label))
+        }
+        if (request is AiRequest.Failed) {
+            Text(
+                stringResource(R.string.lesson_ai_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 // --- helpers ----------------------------------------------------------------
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 }
-
-/** Past this many segments a tick is thinner than the gap beside it, so the bar comes back. */

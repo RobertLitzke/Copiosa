@@ -312,6 +312,14 @@ class FlashcardRepository @Inject constructor(
     }
 
     /**
+     * What [rating] makes of [card], without saving anything. For callers that must know at once
+     * whether the card is still in its (re)learning steps; the state is exact, but the due date is
+     * worked out at the default retention, so anything shown or stored comes from [review].
+     */
+    fun projectGrade(card: FlashcardEntity, rating: ReviewRating): FlashcardEntity =
+        scheduler.schedule(card, rating, System.currentTimeMillis()).card
+
+    /**
      * Reverts a just-graded review: restores the pre-review [card]'s schedule, deletes its log entry,
      * and puts back any sibling the review had moved to tomorrow.
      */

@@ -4,7 +4,6 @@ import com.copiosa.domain.conjugation.Cell
 import com.copiosa.domain.conjugation.DrillItem
 import com.copiosa.domain.conjugation.Person
 import com.copiosa.domain.conjugation.Tense
-import com.copiosa.domain.routine.ClozeItem
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,13 +23,14 @@ class CourseSessionBuilderTest {
     /** A lesson with no paradigm behind it: everything it practises, it wrote itself. */
     private val porParaScope = LessonScope(contrastCategory = "por_para")
 
-    private fun bank(vararg answers: String) = AuthoredSegment.AuthoredDrill(
+    private fun bank(vararg answers: String) = AuthoredSegment.ChoiceDrill(
         answers.mapIndexed { i, answer ->
             AuthoredChoiceItem(
                 sentence = "Item $i ___ aquí.",
                 options = listOf("por", "para"),
                 answerIndex = if (answer == "por") 0 else 1,
                 explanation = "because.",
+                translation = "Item $i.",
             )
         },
     )
@@ -132,45 +132,100 @@ class CourseSessionBuilderTest {
         )
     }
 
+    private fun typed(vararg infinitives: String, story: Boolean = false) = AuthoredSegment.TypedDrill(
+        infinitives.mapIndexed { i, infinitive ->
+            AuthoredTypedItem(
+                sentence = "Ayer $i ___ mucho.",
+                answer = "x",
+                infinitive = infinitive,
+                cell = Cell(Tense.PRETERITE, Person.YO),
+                explanation = "because.",
+                translation = "Item $i.",
+            )
+        },
+        story = story,
+    )
+
     @Test
-    fun `an unfilled llm slot surrenders its practice time to an extra drill`() = runTest {
+    fun `an llm slot is an optional extra and never part of the sitting`() = runTest {
         val selector = FakeSelector()
         val target = lesson(
             "regular_ar",
             preteriteScope,
             didactic(),
             AuthoredSegment.EngineDrill(8),
-            AuthoredSegment.LlmSlot(LlmSlotKind.CLOZE, 4, "cloze please"),
-            AuthoredSegment.LlmSlot(LlmSlotKind.PI, 4, "pi please"),
+            AuthoredSegment.LlmSlot(4, "cloze please"),
         )
         val segments = LessonSegmentBuilder.buildLesson(target, emptyList(), "es", selector)
-
-        assertTrue(segments.none { it is ClozeSegment || it is PiSegment })
-        // Two drills: the authored one, and the fallback carrying both dropped slots' items.
-        assertEquals(2, segments.filterIsInstance<ConjDrillSegment>().size)
-        assertEquals(listOf(8, 8), selector.calls.map { it.second })
-        assertTrue(LessonSegmentBuilder.isPlayable(segments))
+        assertEquals(
+            listOf(DidacticSegment::class, ConjDrillSegment::class, ReviewSegment::class, WrapUpSegment::class),
+            segments.map { it::class },
+        )
+        assertEquals("the slot must not turn into cards", listOf(8), selector.calls.map { it.second })
+        assertEquals(8, target.practiceItems)
     }
 
     @Test
-    fun `a filled llm slot lands in place and claims no fallback`() = runTest {
-        val selector = FakeSelector()
-        val target = lesson(
-            "aspect",
-            preteriteScope,
-            didactic(),
-            AuthoredSegment.LlmSlot(LlmSlotKind.CLOZE, 4, "cloze please"),
+    fun `typed, reading and choice beats land in the order they were written`() = runTest {
+        val reading = AuthoredSegment.ReadingDrill(
+            listOf(AuthoredChoiceItem("Habló.", listOf("yo", "él"), 1, "because.", "He spoke.")),
         )
-        val filled = ClozeSegment(
-            items = listOf(ClozeItem("Ayer ___ tarde.", listOf("llegué", "llegaba"), 0)),
-            category = "preterite_imperfect",
+        val target = lesson("mixed", preteriteScope, reading, didactic(), typed("hablar"), bank("por", "para"))
+        val segments = LessonSegmentBuilder.buildLesson(target, emptyList(), "es", FakeSelector())
+        assertEquals(
+            listOf(
+                PiSegment::class, DidacticSegment::class, TypedSegment::class, ClozeSegment::class,
+                ReviewSegment::class, WrapUpSegment::class,
+            ),
+            segments.map { it::class },
         )
-        val segments = LessonSegmentBuilder.buildLesson(
-            target, emptyList(), "es", selector, llmSegments = mapOf(1 to filled),
-        )
+        // Each stored item remembers its lesson, which is what a checkup attributes misses by.
+        assertEquals("mixed", (segments[2] as TypedSegment).items.single().lessonId)
+    }
 
-        assertEquals(listOf(DidacticSegment::class, ClozeSegment::class, WrapUpSegment::class), segments.map { it::class })
-        assertTrue("no fallback drill expected", selector.calls.isEmpty())
+    @Test
+    fun `a story is never sampled from`() = runTest {
+        val story = lesson("story", porParaScope, typed("hablar", "comer", story = true))
+        val next = lesson("next", porParaScope, didactic(), bank("por", "para"))
+        assertTrue(story.bank.isEmpty())
+        assertEquals(2, story.authoredItems.size)
+        val segments = LessonSegmentBuilder.buildLesson(next, listOf(story), "es", FakeSelector(), Random(1))
+        assertTrue("nothing to warm up on", segments.first() is DidacticSegment)
+    }
+
+    @Test
+    fun `a lesson that trains a choice between tenses never shows a card that names one`() = runTest {
+        val scope = LessonScope(
+            tenses = setOf(Tense.PRETERITE, Tense.IMPERFECT),
+            contrastCategory = "preterite_imperfect",
+        )
+        val selector = FakeSelector()
+        val lessons = List(3) { lesson("l$it", scope, didactic(), bank(*Array(6) { i -> if (i % 2 == 0) "por" else "para" })) }
+        val course = CourseDefinition("c", "es", "c", "c", lessons = lessons)
+        LessonSegmentBuilder.buildLesson(lessons[2], lessons.take(2), "es", selector, Random(2))
+        LessonSegmentBuilder.buildCheckup(course, "es", selector, Random(2))
+        LessonSegmentBuilder.buildMicroLesson(lessons[0], "es", selector, Random(2))
+        assertTrue(selector.calls.isEmpty())
+    }
+
+    @Test
+    fun `a tense course's checkup is half cards and half its own sentences`() = runTest {
+        val lessons = List(4) { lesson("l$it", preteriteScope, typed("a", "b", "c", "d")) }
+        val course = CourseDefinition("c", "es", "c", "c", lessons = lessons)
+        val segments = LessonSegmentBuilder.buildCheckup(course, "es", FakeSelector(itemsPerCall = 99), Random(4))
+        assertEquals(8, segments.filterIsInstance<ConjDrillSegment>().single().items.size)
+        val sentences = segments.filterIsInstance<TypedSegment>().single().items
+        assertEquals(8, sentences.size)
+        assertEquals("every lesson gets asked about", 4, sentences.map { it.lessonId }.distinct().size)
+    }
+
+    @Test
+    fun `a sweep over more lessons than places samples different lessons`() {
+        val lessons = List(30) { lesson("l$it", porParaScope, bank("por", "para")) }
+        val picked = LessonSegmentBuilder.sweep(lessons, 16, Random(1))
+        assertEquals(16, picked.map { it.lessonId }.distinct().size)
+        val again = LessonSegmentBuilder.sweep(lessons, 16, Random(2))
+        assertTrue(picked.map { it.lessonId } != again.map { it.lessonId })
     }
 
     @Test
@@ -194,7 +249,7 @@ class CourseSessionBuilderTest {
             lesson = lesson(
                 "narration",
                 preteriteScope,
-                AuthoredSegment.LlmSlot(LlmSlotKind.CLOZE, 10, "narrative cloze"),
+                AuthoredSegment.LlmSlot(10, "narrative cloze"),
             ),
             priorLessons = emptyList(),
             language = "es",
@@ -211,12 +266,12 @@ class CourseSessionBuilderTest {
             preteriteScope,
             didactic(),
             AuthoredSegment.EngineDrill(12),
-            AuthoredSegment.LlmSlot(LlmSlotKind.CLOZE, 4, "cloze please"),
+            AuthoredSegment.LlmSlot(4, "cloze please"),
         )
         val segments = LessonSegmentBuilder.buildMicroLesson(target, "es", selector)
 
         assertEquals(
-            listOf(DidacticSegment::class, ConjDrillSegment::class, WrapUpSegment::class),
+            listOf(DidacticSegment::class, ConjDrillSegment::class, ReviewSegment::class, WrapUpSegment::class),
             segments.map { it::class },
         )
         assertEquals(listOf(LessonSegmentBuilder.MICRO_LESSON_ITEMS), selector.calls.map { it.second })
@@ -242,12 +297,12 @@ class CourseSessionBuilderTest {
             porParaScope,
             didactic(),
             bank("por", "para", "por", "para"),
-            AuthoredSegment.LlmSlot(LlmSlotKind.CLOZE, 8, "cloze please"),
+            AuthoredSegment.LlmSlot(8, "cloze please"),
         )
         val segments = LessonSegmentBuilder.buildLesson(target, emptyList(), "es", selector)
 
         assertEquals(
-            listOf(DidacticSegment::class, ClozeSegment::class, WrapUpSegment::class),
+            listOf(DidacticSegment::class, ClozeSegment::class, ReviewSegment::class, WrapUpSegment::class),
             segments.map { it::class },
         )
         val cloze = segments.filterIsInstance<ClozeSegment>().single()
@@ -309,11 +364,11 @@ class CourseSessionBuilderTest {
             porParaScope,
             didactic(),
             bank(*Array(14) { if (it % 2 == 0) "por" else "para" }),
-            AuthoredSegment.LlmSlot(LlmSlotKind.CLOZE, 8, "cloze please"),
+            AuthoredSegment.LlmSlot(8, "cloze please"),
         )
         val segments = LessonSegmentBuilder.buildMicroLesson(target, "es", FakeSelector(), Random(1))
         assertEquals(
-            listOf(DidacticSegment::class, ClozeSegment::class, WrapUpSegment::class),
+            listOf(DidacticSegment::class, ClozeSegment::class, ReviewSegment::class, WrapUpSegment::class),
             segments.map { it::class },
         )
         assertEquals(

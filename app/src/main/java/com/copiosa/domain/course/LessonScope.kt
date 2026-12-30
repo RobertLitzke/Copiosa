@@ -20,7 +20,7 @@ data class LessonScope(
     /**
      * The tenses in play, and the switch that decides whether this lesson is a morphological one at
      * all. **Empty means it is not**: nothing may be drawn from the conjugation lexicon for it, its
-     * practice is authored beside its prose ([AuthoredSegment.AuthoredDrill]), and its warm-ups,
+     * practice is authored beside its prose ([AuthoredSegment.ChoiceDrill]), and its warm-ups,
      * checkups and micro-lessons sample those banks instead of running the drill selector. A
      * preposition choice has no paradigm to narrow, so the honest scope for one names no tenses
      * rather than borrowing a tense it does not teach.

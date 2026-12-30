@@ -1149,6 +1149,22 @@ private val MIGRATION_47_48 = object : Migration(47, 48) {
     }
 }
 
+/**
+ * 48 -> 49: drops `flashcards_v42`, the vocabulary table from before the notes/cards split. 42 -> 43
+ * kept it as a way back from a bad merge; nothing has read it since. IF EXISTS because a database
+ * created after the split never had one.
+ *
+ * Exposed as a statement list so a JVM test can replay it against plain SQLite — see
+ * `Migration48To49Test`.
+ */
+internal val MIGRATION_48_49_SQL = listOf("DROP TABLE IF EXISTS `flashcards_v42`")
+
+private val MIGRATION_48_49 = object : Migration(48, 49) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_48_49_SQL.forEach(db::execSQL)
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
@@ -1171,7 +1187,7 @@ object DatabaseModule {
                 MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36,
                 MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40,
                 MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45,
-                MIGRATION_45_46, MIGRATION_46_47, MIGRATION_47_48,
+                MIGRATION_45_46, MIGRATION_46_47, MIGRATION_47_48, MIGRATION_48_49,
             )
             .build()
     }

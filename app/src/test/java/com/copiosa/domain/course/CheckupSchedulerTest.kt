@@ -131,6 +131,13 @@ class CheckupBucketingTest {
     }
 
     @Test
+    fun `a sentence is evidence about its own lesson and no other`() {
+        val miss = CheckupAnswer("tener", Cell(Tense.PRETERITE, Person.YO), correct = false, lessonId = "strong_u")
+        val accuracy = CheckupBucketing.accuracyByLesson(course, listOf(miss), spec)
+        assertEquals(mapOf("strong_u" to 0.0), accuracy)
+    }
+
+    @Test
     fun `answers outside the course's tenses are ignored entirely`() {
         val answers = List(4) { answer("hablar", Tense.FUTURE, Person.YO, correct = false) }
         assertTrue(CheckupBucketing.accuracyByLesson(course, answers, spec).isEmpty())

@@ -47,9 +47,8 @@ internal const val FLASHCARDS_VIEW_SQL_V43 =
  *   hundred don't arrive in one morning.
  *
  * `reviews` is rebuilt rather than altered because its foreign key has to name `cards`, and SQLite
- * cannot repoint one in place. The old table is kept as `flashcards_v42` for one release: every row
- * of it is superseded, but it costs a few megabytes and is the difference between a bad merge rule
- * being a bug and being a loss.
+ * cannot repoint one in place. The old table is kept as `flashcards_v42`: every row of it is
+ * superseded, but it was the way back from a bad merge rule while the split was new. 48 -> 49 drops it.
  *
  * No window functions — `minSdk` 26 ships SQLite 3.18 — so the ten-a-day stagger counts earlier rows
  * with a correlated subquery.

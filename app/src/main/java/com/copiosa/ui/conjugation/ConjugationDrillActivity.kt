@@ -109,12 +109,12 @@ fun ConjugationDrillActivity(
             Spacer(Modifier.height(20.dp))
         }
 
-        Prompt(item, form, revealed, spec)
+        DrillPrompt(item, form, revealed, spec)
 
         Spacer(Modifier.height(24.dp))
 
         if (revealed) {
-            Reveal(item, form, spec)
+            DrillReveal(item, form, spec)
             Spacer(Modifier.weight(1f))
             GradeRow(onGrade = ::grade)
         } else {
@@ -133,7 +133,7 @@ fun ConjugationDrillActivity(
 
 /** What the learner is given. Each direction hides a different half of the cell. */
 @Composable
-private fun Prompt(item: DrillItem, form: ConjugatedForm, revealed: Boolean, spec: ConjugationSpec) {
+internal fun DrillPrompt(item: DrillItem, form: ConjugatedForm, revealed: Boolean, spec: ConjugationSpec) {
     val verb = spec.lexicon.byInfinitive(item.infinitive)
     Column {
         Text(
@@ -237,7 +237,7 @@ private fun Exemplars(item: DrillItem.Generalize, spec: ConjugationSpec) {
  * would actually make — the regular form the rules alone would have produced, struck through.
  */
 @Composable
-private fun Reveal(item: DrillItem, form: ConjugatedForm, spec: ConjugationSpec) {
+internal fun DrillReveal(item: DrillItem, form: ConjugatedForm, spec: ConjugationSpec) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(12.dp),

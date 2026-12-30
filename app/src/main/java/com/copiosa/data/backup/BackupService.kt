@@ -1,6 +1,7 @@
 package com.copiosa.data.backup
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import com.copiosa.data.local.AppDatabase
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -10,6 +11,7 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import java.io.File
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,19 +32,48 @@ class BackupService @Inject constructor(
 
     /** Streams a complete backup zip to [uri] (a SAF "create document" target). */
     suspend fun exportTo(uri: Uri): Unit = withContext(Dispatchers.IO) {
-        // Fold the write-ahead log into the main file so the single copied .db is complete.
-        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
-        val out = context.contentResolver.openOutputStream(uri) ?: error("Cannot open backup target")
-        ZipArchiveOutputStream(out.buffered()).use { zip ->
-            addFile(zip, context.getDatabasePath(DB_NAME), DB_NAME)
-            for (dir in BACKED_UP_DIRS) {
-                val root = File(context.filesDir, dir)
-                if (!root.isDirectory) continue
-                root.walkTopDown().filter { it.isFile }.forEach { f ->
-                    addFile(zip, f, "files/$dir/${f.relativeTo(root).invariantSeparatorsPath}")
+        val work = File(context.cacheDir, "backup_${UUID.randomUUID()}").apply { mkdirs() }
+        try {
+            val snapshot = snapshotDatabase(work)
+            val out = context.contentResolver.openOutputStream(uri) ?: error("Cannot open backup target")
+            ZipArchiveOutputStream(out.buffered()).use { zip ->
+                addFile(zip, snapshot, DB_NAME)
+                for (dir in BACKED_UP_DIRS) {
+                    val root = File(context.filesDir, dir)
+                    if (!root.isDirectory) continue
+                    root.walkTopDown().filter { it.isFile }.forEach { f ->
+                        addFile(zip, f, "files/$dir/${f.relativeTo(root).invariantSeparatorsPath}")
+                    }
                 }
             }
+        } finally {
+            work.deleteRecursively()
         }
+    }
+
+    /**
+     * Copies the database into [work] as one complete, checked file. The app may be in use while a
+     * backup runs, and copying a file that is being written gives a torn one, so the copy is taken
+     * inside a write transaction: nothing can commit until it is done, and without a commit nothing
+     * moves between the write-ahead log and the main file. The log is copied too and folded in
+     * afterwards, on the copy.
+     */
+    private fun snapshotDatabase(work: File): File {
+        val live = context.getDatabasePath(DB_NAME)
+        val copy = File(work, DB_NAME)
+        db.runInTransaction(
+            Runnable {
+                live.copyTo(copy)
+                File(live.path + "-wal").takeIf { it.isFile }?.copyTo(File(copy.path + "-wal"))
+            },
+        )
+        SQLiteDatabase.openDatabase(copy.path, null, SQLiteDatabase.OPEN_READWRITE).use { snapshot ->
+            snapshot.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            val verdict = snapshot.rawQuery("PRAGMA quick_check(1)", null)
+                .use { if (it.moveToFirst()) it.getString(0) else null }
+            check(verdict == "ok") { "The database copy is damaged: $verdict" }
+        }
+        return copy
     }
 
     /**

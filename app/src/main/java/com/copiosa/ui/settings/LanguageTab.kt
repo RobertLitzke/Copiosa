@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,12 +35,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.copiosa.R
+import com.copiosa.data.backup.AutoBackupState
 import com.copiosa.data.settings.AppSettings
 import com.copiosa.domain.model.Cefr
 import com.copiosa.domain.srs.NewCardLimit
 import com.copiosa.domain.srs.SpacedRepetitionScheduler
 import com.copiosa.ui.components.LabeledDropdown
 import com.copiosa.ui.components.SectionLabel
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
@@ -150,6 +154,10 @@ private fun BackupCard(viewModel: SettingsViewModel) {
     val restoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> pendingRestore = uri }
+    val auto by viewModel.autoBackup.collectAsStateWithLifecycle()
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { tree -> tree?.let(viewModel::chooseBackupFolder) }
 
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -188,6 +196,12 @@ private fun BackupCard(viewModel: SettingsViewModel) {
                 )
                 BackupStatus.IDLE -> Unit
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            AutoBackupSection(
+                state = auto,
+                onChooseFolder = { folderLauncher.launch(null) },
+                onTurnOff = viewModel::turnOffAutoBackup,
+            )
         }
     }
 
@@ -208,6 +222,53 @@ private fun BackupCard(viewModel: SettingsViewModel) {
                 }
             },
         )
+    }
+}
+
+/** The weekly backup to a folder: off until one is picked, then its folder and how the last run went. */
+@Composable
+private fun AutoBackupSection(state: AutoBackupState, onChooseFolder: () -> Unit, onTurnOff: () -> Unit) {
+    val folder = state.folderName
+    Text(
+        if (folder == null) {
+            stringResource(R.string.settings_auto_backup_desc)
+        } else {
+            stringResource(R.string.settings_auto_backup_on, folder)
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (state.running) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    } else {
+        if (state.lastSuccessAt > 0) {
+            val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(state.lastSuccessAt))
+            Text(
+                stringResource(R.string.settings_auto_backup_last, date),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (state.failed) {
+            Text(
+                stringResource(R.string.settings_auto_backup_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onChooseFolder, enabled = !state.running, modifier = Modifier.weight(1f)) {
+            Text(
+                stringResource(
+                    if (folder == null) R.string.settings_auto_backup_choose else R.string.settings_auto_backup_change,
+                ),
+            )
+        }
+        if (folder != null) {
+            OutlinedButton(onClick = onTurnOff, enabled = !state.running, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.settings_auto_backup_off))
+            }
+        }
     }
 }
 

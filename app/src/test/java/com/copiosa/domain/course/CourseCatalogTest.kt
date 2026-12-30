@@ -4,6 +4,7 @@ import com.copiosa.domain.conjugation.ConjugationDrillSelector
 import com.copiosa.domain.conjugation.ConjugationSpec
 import com.copiosa.domain.conjugation.ConjugationSpecs
 import com.copiosa.domain.conjugation.DrillDirection
+import com.copiosa.domain.conjugation.Tense
 import com.copiosa.domain.model.Cloze
 import com.copiosa.domain.routine.ClozeItem
 import com.copiosa.domain.routine.ContrastCategory
@@ -234,7 +235,7 @@ class CourseCatalogTest {
      * The pacing contract, in two halves.
      *
      * A lesson with most of the paradigm in play is a **practice** sitting and owes the learner a
-     * real one: at least [MIN_PRACTICE_ITEMS] cards between its drills and its generated slots. A
+     * real one: at least [MIN_PRACTICE_ITEMS] questions, not counting the optional extras. A
      * lesson narrowed to a couple of persons, or one that only asks the learner to *read* forms, is
      * an **introduction** and may be shorter — that is the whole point of introducing a paradigm a
      * couple of endings at a time.
@@ -244,26 +245,18 @@ class CourseCatalogTest {
      */
     @Test
     fun `lessons carry enough practice for what they have in play`() {
+        val short = mutableListOf<String>()
         for ((course, _) in courses()) {
             for (lesson in course.lessons) {
-                val items = lesson.segments.sumOf {
-                    when (it) {
-                        is AuthoredSegment.EngineDrill -> it.itemCount
-                        is AuthoredSegment.LlmSlot -> it.itemCount
-                        is AuthoredSegment.AuthoredDrill -> it.itemCount
-                        else -> 0
-                    }
-                }
+                val items = lesson.practiceItems
                 val personsInPlay = lesson.scope.persons?.size ?: PARADIGM_PERSONS
                 val introduction = personsInPlay <= 2 ||
                     lesson.scope.directions == setOf(DrillDirection.DECODE)
                 val floor = if (introduction) MIN_INTRO_ITEMS else MIN_PRACTICE_ITEMS
-                assertTrue(
-                    "${course.id}/${lesson.id} has $items practice items for $personsInPlay persons",
-                    items >= floor,
-                )
+                if (items < floor) short += "${course.id}/${lesson.id}: $items of $floor"
             }
         }
+        assertTrue("too little practice: $short", short.isEmpty())
     }
 
     /**
@@ -273,19 +266,18 @@ class CourseCatalogTest {
      */
     @Test
     fun `long lessons interleave teaching with practice`() {
+        val stacked = mutableListOf<String>()
         for ((course, _) in courses()) {
             for (lesson in course.lessons) {
                 val drills = lesson.segments.count {
-                    it is AuthoredSegment.EngineDrill || it is AuthoredSegment.AuthoredDrill
+                    it !is AuthoredSegment.Didactic && it !is AuthoredSegment.LlmSlot
                 }
                 if (lesson.estimatedMinutes < LONG_LESSON_MINUTES || drills < 2) continue
                 val didactics = lesson.segments.count { it is AuthoredSegment.Didactic }
-                assertTrue(
-                    "${course.id}/${lesson.id} stacks $didactics teaching beats before $drills drills",
-                    didactics >= 2,
-                )
+                if (didactics < 2) stacked += "${course.id}/${lesson.id}: $didactics beats, $drills rounds"
             }
         }
+        assertTrue("teaching all in one place: $stacked", stacked.isEmpty())
     }
 
     /**
@@ -298,7 +290,7 @@ class CourseCatalogTest {
         for ((course, spec) in courses()) {
             course.lessons.forEachIndexed { index, lesson ->
                 val prior = course.lessons.take(index)
-                if (prior.isEmpty() || !lesson.scope.isMorphological) return@forEachIndexed
+                if (prior.isEmpty() || lesson.trainsChoice) return@forEachIndexed
                 val items = LessonSegmentBuilder.warmUpItems(prior, selectorFor(spec))
                 val where = "${course.id}/${lesson.id} warm-up"
                 assertTrue("$where is empty", items.isNotEmpty())
@@ -345,7 +337,7 @@ class CourseCatalogTest {
     }
 
     /**
-     * The counterpart for a course with no paradigm behind it. Its warm-up is drawn from the
+     * The counterpart for a course that trains a choice. Its warm-up is drawn from the
      * hand-written banks of the lessons before it, and the same promise applies: every item that
      * opens a sitting must be one some *single* earlier lesson actually wrote out. A pooled draw
      * would let lesson twelve's errand items open lesson three.
@@ -354,11 +346,11 @@ class CourseCatalogTest {
     fun `authored warm-ups only ask what earlier lessons wrote`() {
         for ((course, _) in courses()) {
             course.lessons.forEachIndexed { index, lesson ->
-                if (lesson.scope.isMorphological) return@forEachIndexed
+                if (!lesson.trainsChoice) return@forEachIndexed
                 val prior = course.lessons.take(index)
                 val items = LessonSegmentBuilder.warmUpAuthored(prior, Random(13))
                 val where = "${course.id}/${lesson.id} warm-up"
-                if (prior.none { it.authoredItems.isNotEmpty() }) {
+                if (prior.none { it.bank.isNotEmpty() }) {
                     assertTrue("$where should be empty", items.isEmpty())
                     return@forEachIndexed
                 }
@@ -366,7 +358,7 @@ class CourseCatalogTest {
                 for (item in items) {
                     assertTrue(
                         "$where asks '${item.sentence}', which no earlier lesson wrote",
-                        prior.any { earlier -> item in earlier.authoredItems },
+                        prior.any { earlier -> earlier.id == item.lessonId && item.item in earlier.bank },
                     )
                 }
             }
@@ -374,65 +366,180 @@ class CourseCatalogTest {
     }
 
     /**
-     * The authored banks get the shape check the generated items get from
-     * `CourseContentValidator`, applied at build time instead of at play time: one gap, a real set
-     * of options, an answer among them, and a reason the learner can read on reveal.
+     * The shape check for everything written by hand: a gap where there should be one, a real set of
+     * options, a translation, and a reason the learner can read once an answer is in.
      */
     @Test
     fun `authored practice items are well-formed`() {
         for ((course, _) in courses()) {
             for (lesson in course.lessons) {
+                val reading = lesson.segments.filterIsInstance<AuthoredSegment.ReadingDrill>()
+                    .flatMap { it.items }.toSet()
                 for ((at, item) in lesson.authoredItems.withIndex()) {
                     val where = "${course.id}/${lesson.id}[$at] '${item.sentence}'"
+                    assertTrue("$where has no explanation", item.explanation.isNotBlank())
+                    assertTrue("$where has no translation", item.translation.isNotBlank())
+                    assertFalse("$where translation has a blank", ClozeItem.BLANK in item.translation)
+                    if (item is AuthoredChoiceItem) {
+                        assertTrue("$where option count", item.options.size in 2..4)
+                        assertTrue("$where blank option", item.options.none { it.isBlank() })
+                        assertEquals(
+                            "$where has duplicate options",
+                            item.options.size,
+                            item.options.distinctBy { it.trim().lowercase() }.size,
+                        )
+                        assertTrue("$where answerIndex", item.answerIndex in item.options.indices)
+                    }
+                    if (item in reading) {
+                        assertFalse("$where is a reading item with a blank", ClozeItem.BLANK in item.sentence)
+                        continue
+                    }
                     assertEquals(
                         "$where needs exactly one ${ClozeItem.BLANK}",
                         2,
                         item.sentence.split(ClozeItem.BLANK).size,
                     )
-                    assertTrue("$where option count", item.options.size in 2..4)
-                    assertTrue("$where blank option", item.options.none { it.isBlank() })
-                    assertEquals(
-                        "$where has duplicate options",
-                        item.options.size,
-                        item.options.distinctBy { it.trim().lowercase() }.size,
-                    )
-                    assertTrue("$where answerIndex", item.answerIndex in item.options.indices)
-                    assertTrue("$where has no explanation", item.explanation.isNotBlank())
-                    // The blank is filled with the option text verbatim, and options are lower
-                    // case, so a sentence that opens on the blank renders without its capital.
-                    // Reword the item rather than teaching the renderer about capitals.
+                    // The blank is filled with the answer verbatim, in lower case, so a sentence
+                    // that opens on the blank would lose its capital. Reword the item instead.
                     assertFalse(
                         "$where opens on the blank, which would render uncapitalised",
-                        item.sentence.trimStart().startsWith(ClozeItem.BLANK),
+                        item.sentence.trimStart('¿', '¡', ' ').startsWith(ClozeItem.BLANK),
                     )
-                    // An answer sitting unblanked elsewhere in the sentence gives itself away.
+                    // An answer standing unblanked elsewhere in the sentence gives itself away. The
+                    // prepositions are too common for that to mean anything.
+                    if (item.answerText() in PREPOSITIONS) continue
                     assertFalse(
-                        "$where shows '${item.answer}' outside the blank",
-                        Regex("\b${Regex.escape(item.answer)}\b")
-                            .containsMatchIn(item.sentence.replace(ClozeItem.BLANK, " ")),
+                        "$where shows '${item.answerText()}' outside the blank",
+                        item.answerText().lowercase() in item.sentence.lowercase().split(NOT_LETTERS),
                     )
                 }
             }
         }
     }
 
+    /** The same sentence twice in a course is a copy-and-paste slip, and a wasted question. */
+    @Test
+    fun `no sentence is asked twice in a course`() {
+        for ((course, _) in courses()) {
+            val sentences = course.lessons.flatMap { it.authoredItems }
+                .map { item ->
+                    if (item is AuthoredTypedItem) item.sentence to item.infinitive else item.sentence to null
+                }
+            val repeated = sentences.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+            assertTrue("${course.id} repeats $repeated", repeated.isEmpty())
+        }
+    }
+
     /**
-     * A bank measures a discrimination, so it must not be answerable by picking one side every
-     * time — the rule `CourseContentValidator` enforces on generated contrast cloze, applied here to
-     * the items that ship. A lesson leaning three-to-one on its own preposition is teaching a habit.
+     * Every sentence the learner finishes has to be one the engine agrees with, and one the course
+     * has prepared them for: a form from this lesson or an earlier one.
+     */
+    @Test
+    fun `typed answers are the engine's forms and have been taught`() {
+        val untaught = mutableListOf<String>()
+        for ((course, spec) in courses()) {
+            course.lessons.forEachIndexed { index, lesson ->
+                val taught = course.lessons.take(index + 1).map { it.scope }
+                for (item in lesson.authoredItems.filterIsInstance<AuthoredTypedItem>()) {
+                    val where = "${course.id}/${lesson.id} '${item.sentence}'"
+                    val verb = spec.lexicon.byInfinitive(item.infinitive)
+                    if (verb != null) {
+                        assertEquals(
+                            where,
+                            spec.engine.conjugate(verb, item.cell.tense, item.cell.person)?.form,
+                            item.answer,
+                        )
+                    }
+                    if (item.choosesTense) {
+                        assertTrue("$where asks for a tense this lesson does not", lesson.trainsChoice)
+                    }
+                    val ready = taught.any { scope ->
+                        item.cell.tense in scope.tenses &&
+                            scope.persons?.contains(item.cell.person) != false &&
+                            (verb == null || scope.verbFilter()?.allows(verb, scope.tenses) != false)
+                    }
+                    if (!ready) untaught += "$where ${item.infinitive} ${item.cell.slug}"
+                }
+            }
+        }
+        assertTrue("asked before it is taught:\n${untaught.joinToString("\n")}", untaught.isEmpty())
+    }
+
+    /** Preterite or imperfect: the options are that verb's two forms, in that order. */
+    @Test
+    fun `tense choices offer the two forms of one verb`() {
+        val spec = ConjugationSpecs.SPANISH
+        val course = CourseCatalog.course("es", "es_past_contrast")!!
+        val pairs = spec.lexicon.verbs.flatMap { verb ->
+            spec.persons.mapNotNull { person ->
+                val pret = spec.engine.conjugate(verb, Tense.PRETERITE, person)?.form
+                val imp = spec.engine.conjugate(verb, Tense.IMPERFECT, person)?.form
+                if (pret != null && imp != null) listOf(pret, imp) else null
+            }
+        }.toSet()
+        val known = pairs.flatten().toSet()
+        for (item in course.lessons.flatMap { it.segments }
+            .filterIsInstance<AuthoredSegment.ChoiceDrill>().flatMap { it.items }
+        ) {
+            if (item.options.none { it in known }) continue // a verb the lexicon does not carry
+            assertTrue("'${item.sentence}' offers ${item.options}", item.options in pairs)
+        }
+    }
+
+    /**
+     * Practice in choosing must not be answerable by picking one side every time. For *por* and
+     * *para* the side is the word. For two tenses it is the tense, whichever way it is asked.
      */
     @Test
     fun `authored banks train a discrimination rather than a habit`() {
         for ((course, _) in courses()) {
-            for (segment in course.lessons.flatMap { it.segments }
-                .filterIsInstance<AuthoredSegment.AuthoredDrill>()
-            ) {
-                val answers = segment.items.map { it.answer.trim().lowercase() }
-                val commonest = answers.groupingBy { it }.eachCount().values.max()
-                assertTrue(
-                    "${course.id}: a bank answers '${answers.first()}'-side $commonest of ${answers.size} times",
-                    commonest <= kotlin.math.ceil(answers.size * MAX_ONE_SIDED).toInt(),
-                )
+            for (lesson in course.lessons.filter { it.trainsChoice }) {
+                val sides = lesson.segments.flatMap { segment ->
+                    when (segment) {
+                        is AuthoredSegment.ChoiceDrill -> listOf(segment.items.map { "${it.answerIndex}" })
+                        is AuthoredSegment.TypedDrill -> listOf(segment.items.map { it.cell.tense.slug })
+                        else -> emptyList()
+                    }
+                }
+                for (answers in sides) {
+                    val commonest = answers.groupingBy { it }.eachCount().values.max()
+                    assertTrue(
+                        "${course.id}/${lesson.id}: one side is right $commonest of ${answers.size} times",
+                        commonest <= kotlin.math.ceil(answers.size * MAX_ONE_SIDED).toInt(),
+                    )
+                }
+            }
+        }
+    }
+
+    /** The right reading must not sit in the same place every time. */
+    @Test
+    fun `reading questions vary where the answer is`() {
+        for ((course, _) in courses()) {
+            val at = course.lessons.flatMap { it.segments }
+                .filterIsInstance<AuthoredSegment.ReadingDrill>()
+                .flatMap { it.items }.map { it.answerIndex }
+            if (at.size < 5) continue
+            val commonest = at.groupingBy { it }.eachCount().values.max()
+            assertTrue("${course.id}: $commonest of ${at.size} in one place", commonest <= at.size * MAX_ONE_SIDED)
+        }
+    }
+
+    /** The lines of a story arrive with the lines before them; nothing else has a context. */
+    @Test
+    fun `stories carry the story so far`() {
+        for ((course, _) in courses()) {
+            for (segment in course.lessons.flatMap { it.segments }) {
+                val (items, story) = when (segment) {
+                    is AuthoredSegment.ChoiceDrill -> segment.items to segment.story
+                    is AuthoredSegment.TypedDrill -> segment.items to segment.story
+                    else -> continue
+                }
+                items.forEachIndexed { i, item ->
+                    assertEquals("${course.id} '${item.sentence}'", story && i > 0, item.context != null)
+                    assertFalse("${course.id} context has a blank", item.context.orEmpty().contains(ClozeItem.BLANK))
+                    assertFalse("${course.id} context has a hint", item.context.orEmpty().contains("("))
+                }
             }
         }
     }
@@ -445,27 +552,27 @@ class CourseCatalogTest {
     @Test
     fun `authored banks are deep enough for what samples them`() {
         for ((course, _) in courses()) {
-            val lessons = course.lessons.filter { !it.scope.isMorphological }
+            val lessons = course.lessons.filter { it.trainsChoice }
             if (lessons.isEmpty()) continue
             for (lesson in lessons) {
                 assertTrue(
-                    "${course.id}/${lesson.id} has ${lesson.authoredItems.size} authored items",
-                    lesson.authoredItems.size >= LessonSegmentBuilder.MICRO_LESSON_ITEMS,
+                    "${course.id}/${lesson.id} has ${lesson.bank.size} items to draw on",
+                    lesson.bank.size >= LessonSegmentBuilder.MICRO_LESSON_ITEMS || lesson.isMostlyStory(),
                 )
             }
             assertTrue(
                 "${course.id} cannot fill a checkup from its banks",
-                lessons.sumOf { it.authoredItems.size } >= LessonSegmentBuilder.CHECKUP_ITEMS,
+                lessons.sumOf { it.bank.size } >= LessonSegmentBuilder.CHECKUP_ITEMS,
             )
         }
     }
 
-    /** A course with no paradigm still has to assemble a playable sitting with no LLM and no lexicon. */
+    /** A course about a choice plays on its own sentences, with no LLM and no lexicon. */
     @Test
-    fun `a course with no paradigm plays offline`() = runBlocking {
+    fun `a course about a choice plays offline`() = runBlocking {
         val dead = DrillSelector { _, _, _ -> emptyList() }
-        for ((course, _) in courses()) {
-            if (course.lessons.any { it.scope.isMorphological }) continue
+        for ((course, spec) in courses()) {
+            if (course.lessons.any { !it.trainsChoice }) continue
             course.lessons.forEachIndexed { index, lesson ->
                 val segments = LessonSegmentBuilder.buildLesson(
                     lesson = lesson,
@@ -474,24 +581,56 @@ class CourseCatalogTest {
                     selector = dead,
                     random = Random(5),
                 )
-                assertTrue(
-                    "${course.id}/${lesson.id} is not playable offline",
-                    LessonSegmentBuilder.isPlayable(segments),
-                )
-                assertTrue(
-                    "${course.id}/${lesson.id} lost its authored practice",
-                    segments.filterIsInstance<ClozeSegment>()
-                        .filterNot { it.warmUp }
-                        .sumOf { it.items.size } == lesson.authoredItems.size,
-                )
+                val where = "${course.id}/${lesson.id}"
+                assertTrue("$where is not playable offline", LessonSegmentBuilder.isPlayable(segments))
+                val asked = segments.filterNot { it.isWarmUp() }.sumOf { LessonQuestions.of(it, spec).size }
+                assertEquals("$where lost some of its practice", lesson.authoredItems.size, asked)
             }
-            assertTrue(
-                "${course.id} checkup is not playable",
-                LessonSegmentBuilder.isPlayable(
-                    LessonSegmentBuilder.buildCheckup(course, course.language, dead, Random(5)),
-                ),
+            val checkup = LessonSegmentBuilder.buildCheckup(course, course.language, dead, Random(5))
+            assertEquals(
+                "${course.id} checkup",
+                LessonSegmentBuilder.CHECKUP_ITEMS,
+                checkup.sumOf { LessonQuestions.of(it, spec).size },
             )
         }
+    }
+
+    /** Every lesson of every course, built for real: nothing authored may fall out on the way. */
+    @Test
+    fun `every lesson turns into the questions it promises`() = runBlocking {
+        for ((course, spec) in courses()) {
+            course.lessons.forEachIndexed { index, lesson ->
+                val segments = LessonSegmentBuilder.buildLesson(
+                    lesson, course.lessons.take(index), course.language, selectorFor(spec), Random(5),
+                )
+                val questions = segments.filterNot { it.isWarmUp() }.flatMap { LessonQuestions.of(it, spec) }
+                assertEquals("${course.id}/${lesson.id}", lesson.practiceItems, questions.size)
+                for (question in questions) {
+                    assertFalse("${question.key} has no explanation", question.explanation.isNullOrBlank())
+                    if (question is LessonQuestion.Choice) {
+                        val size = question.options.size + question.cells.size
+                        assertTrue("${question.key} options", size >= 2 && question.answerIndex in 0 until size)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun LessonSegment.isWarmUp() = when (this) {
+        is ConjDrillSegment -> warmUp
+        is ClozeSegment -> warmUp
+        is TypedSegment -> warmUp
+        else -> false
+    }
+
+    private fun AuthoredItem.answerText() = when (this) {
+        is AuthoredChoiceItem -> answer
+        is AuthoredTypedItem -> answer
+    }
+
+    /** A lesson told as stories has little that can be asked out of order. */
+    private fun LessonDefinition.isMostlyStory() = segments.any {
+        (it is AuthoredSegment.ChoiceDrill && it.story) || (it is AuthoredSegment.TypedDrill && it.story)
     }
 
     private fun selectorFor(spec: ConjugationSpec) = DrillSelector { scope, count, emphasis ->
@@ -523,7 +662,7 @@ class CourseCatalogTest {
     /**
      * The authored graduation cards get the same morphology check the lessons' examples get: every
      * cloze answer must be a form the engine agrees belongs to one of the course's tenses. A form it
-     * has never seen is allowed (the lexicon carries 200 verbs, and a sentence may use another), but
+     * has never seen is allowed (the lexicon carries 201 verbs, and a sentence may use another), but
      * a form it places in the *wrong* tense is an authoring bug in a card that will be reviewed for
      * years.
      */
@@ -573,6 +712,9 @@ class CourseCatalogTest {
 
         /** The most a single bank may lean on one answer before it is teaching a habit. */
         const val MAX_ONE_SIDED = 0.7
+
+        val PREPOSITIONS = setOf("por", "para")
+        val NOT_LETTERS = Regex("[^\\p{L}]+")
     }
 
     private fun LessonDefinition.blocks(): List<DidacticBlock> =

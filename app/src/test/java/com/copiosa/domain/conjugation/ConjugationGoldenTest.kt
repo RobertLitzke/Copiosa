@@ -127,7 +127,7 @@ class ConjugationGoldenTest {
 
     private companion object {
         const val GOLDEN = "conjugation_golden.csv"
-        const val EXPECTED_VERBS = 200
+        const val EXPECTED_VERBS = 201
         const val MIN_IRREGULAR_VERBS = 40
     }
 }

@@ -1,6 +1,7 @@
 package com.copiosa.data.maintenance
 
 import com.copiosa.data.maintenance.tasks.AudioPurgeTask
+import com.copiosa.data.maintenance.tasks.AutoBackupTask
 import com.copiosa.data.maintenance.tasks.BookAudioTask
 import com.copiosa.data.maintenance.tasks.BookTranslateTask
 import com.copiosa.data.maintenance.tasks.ChatRetryTask
@@ -29,6 +30,7 @@ class MaintenanceTasks private constructor(
         focusStatsRollup: FocusStatsRollupTask,
         audioPurge: AudioPurgeTask,
         reviewReminder: ReviewReminderTask,
+        autoBackup: AutoBackupTask,
         chatRetry: ChatRetryTask,
         clozeMine: ClozeMineTask,
         enrichVocab: EnrichVocabTask,
@@ -41,6 +43,7 @@ class MaintenanceTasks private constructor(
             focusStatsRollup,
             audioPurge,
             reviewReminder,
+            autoBackup,
             chatRetry,
             // Local-only, so it belongs with the cheap upkeep above the LLM-spending tasks.
             clozeMine,

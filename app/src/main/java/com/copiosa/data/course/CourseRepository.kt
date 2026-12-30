@@ -60,6 +60,17 @@ data class CourseOverview(
         else -> LessonStanding.NOT_STARTED
     }
 
+    /**
+     * Whether opening this lesson would start a finished one over, which builds a new sitting and may
+     * spend a model call — so the list asks first. A retake already under way just resumes.
+     */
+    fun opensRetake(lessonId: String): Boolean =
+        lessonStanding(lessonId) == LessonStanding.DONE && lessonId !in startedLessons
+
+    /** Share of the last finished sitting answered correctly, as a percentage; null if never graded. */
+    fun lastPercent(lessonId: String): Int? =
+        lessonStates[lessonId]?.lastAccuracy?.let { Math.round(it * 100).toInt() }
+
     /** Lessons a failed checkup flagged for review. */
     val flaggedLessons: List<LessonDefinition>
         get() = definition.lessons.filter { lessonStates[it.id]?.needsReview == true }
@@ -173,9 +184,11 @@ class CourseRepository @Inject constructor(
         answers: List<CheckupAnswer>,
         now: Long = System.currentTimeMillis(),
     ) = withContext(Dispatchers.IO) {
+        // No answers is no evidence, and must not move the ladder either way.
+        if (answers.isEmpty()) return@withContext
         val progress = dao.progress(courseId, lang) ?: return@withContext
         val course = CourseCatalog.course(lang, courseId) ?: return@withContext
-        val accuracy = if (answers.isEmpty()) 1.0 else answers.count { it.correct }.toDouble() / answers.size
+        val accuracy = answers.count { it.correct }.toDouble() / answers.size
         val outcome = CheckupScheduler.afterCheckup(progress.checkupStage, accuracy, now)
         dao.updateProgress(
             progress.copy(
@@ -242,8 +255,8 @@ class CourseRepository @Inject constructor(
 
     /**
      * Finishes a sitting and applies what it means: a LESSON completion updates the lesson's
-     * standing (and reports graduation), a MICRO_LESSON clears its review flag. Checkup outcomes
-     * are richer and handled by their own path when the checkup phase lands.
+     * standing (and reports graduation), a MICRO_LESSON clears its review flag, and a CHECKUP moves
+     * the ladder and flags the lessons its misses point at.
      */
     suspend fun completeSession(
         session: CourseSessionEntity,

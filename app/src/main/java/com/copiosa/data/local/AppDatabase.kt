@@ -34,7 +34,7 @@ import androidx.room.TypeConverters
         LlmUsageEntity::class,
     ],
     views = [FlashcardEntity::class],
-    version = 48,
+    version = 49,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

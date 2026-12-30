@@ -104,7 +104,8 @@ offers the upgrade through the same download button a first-time reader sees.
 
 # Conjugation drill lexicon (`build_conjugations.py`)
 
-Generates the bundled verb data for the conjugation drill: the 200 most frequent verbs of a language,
+Generates the bundled verb data for the conjugation drill: the 200 most frequent verbs of a language
+(Spanish adds *andar* through the overrides file's `include` list),
 every cell of every paradigm it drills, and a classification of *how* each irregular cell deviates.
 
 ```sh
@@ -136,7 +137,7 @@ Paths are per language and declared in `tools/conj/<lang>.py`; `es` and `pt` sho
 | Output | |
 |---|---|
 | `../app/.../conjugation/data/VerbLexiconData{,Pt}.kt` | the lexicon, chunked into blocks of 40 verbs |
-| `../app/src/test/resources/conjugation_golden{,_pt}.csv` | every cell (8,400 es / 10,800 pt), replayed by the golden test |
+| `../app/src/test/resources/conjugation_golden{,_pt}.csv` | every cell (8,442 es / 10,800 pt), replayed by the golden test |
 | `{es,pt}_top2000.tsv` | committed frequency slice |
 | `_verify/conjugations{,_pt}.json` | human-readable dump |
 

@@ -1,8 +1,6 @@
 package com.copiosa.domain.course
 
-import com.copiosa.domain.routine.ClozeItem
 import com.copiosa.domain.routine.ConjugationDrillItem
-import com.copiosa.domain.routine.PiItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -34,10 +32,28 @@ class LessonPlanCodecTest {
                 warmUp = true,
             ),
             ClozeSegment(
-                items = listOf(ClozeItem("Ayer ___ tarde.", listOf("llegué", "llego"), 0)),
+                items = listOf(LessonChoiceItem("Ayer ___ tarde.", listOf("llegué", "llego"), 0)),
                 category = "preterite_imperfect",
             ),
-            PiSegment(items = listOf(PiItem("Habló despacio.", listOf("yo", "él"), 1))),
+            PiSegment(items = listOf(LessonChoiceItem("Habló despacio.", listOf("yo", "él"), 1))),
+            TypedSegment(
+                items = listOf(
+                    LessonTypedItem(
+                        sentence = "Ayer ___ con ella.",
+                        answer = "hablé",
+                        infinitive = "hablar",
+                        cell = "pret.1s",
+                        explanation = "A finished event.",
+                        translation = "Yesterday I spoke to her.",
+                        choosesTense = true,
+                        context = "Era tarde.",
+                        lessonId = "regular_ar",
+                    ),
+                ),
+                category = "preterite_imperfect",
+                warmUp = true,
+            ),
+            ReviewSegment,
             WrapUpSegment(summary = "Nice work."),
         ),
     )
@@ -52,7 +68,7 @@ class LessonPlanCodecTest {
     @Test
     fun `discriminators are the frozen names`() {
         val encoded = LessonPlanCodec.encode(fullPlan())
-        for (kind in listOf("didactic", "conj_drill", "cloze", "pi", "wrap_up")) {
+        for (kind in listOf("didactic", "conj_drill", "cloze", "pi", "typed", "review", "wrap_up")) {
             assertTrue("missing \"$kind\"", encoded.contains("\"kind\":\"$kind\""))
         }
         for (block in listOf("prose", "table", "examples")) {
@@ -70,6 +86,19 @@ class LessonPlanCodecTest {
         )
         val decoded = LessonPlanCodec.decode(withUnknown)
         assertEquals(fullPlan().segments, decoded?.segments)
+    }
+
+    /** A sitting saved before the lessons were rebuilt must still open. */
+    @Test
+    fun `a plan saved by an older build still reads`() {
+        val old = """{"courseId":"es_por_para","lessonId":"core","targetLanguage":"es","sessionKind":"LESSON",""" +
+            """"segments":[{"kind":"cloze","items":[{"sentence":"Es ___ ti.","options":["por","para"],""" +
+            """"answerIndex":1,"explanation":"Recipient."}],"category":"por_para","warmUp":true},""" +
+            """{"kind":"pi","items":[{"sentence":"Habló.","options":["yo","él"],"answerIndex":1}]},""" +
+            """{"kind":"wrap_up"}]}"""
+        val segments = LessonPlanCodec.decode(old)!!.segments
+        assertEquals(3, segments.size)
+        assertEquals("para", (segments[0] as ClozeSegment).items.single().let { it.options[it.answerIndex] })
     }
 
     @Test

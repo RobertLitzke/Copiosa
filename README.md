@@ -6,13 +6,13 @@
   </picture>
 </p>
 <h1 align="center">Copiosa</h1>
-<p align="center"><em>Spanish for "abundant." Read any long-form text, translated at your level of understnaidng, standard LLM API keys.</em></p>
+<p align="center"><em>Spanish for "abundant." Read any long-form text, translated at your level of understanding, with standard LLM API keys.</em></p>
 
 Copiosa is an Android app for learning a language as an adult. The main premise is that effective, idiomatic translation is easily accessible via LLMs, and that reading text is a great way to learn languages.
 
 The main loop is to paste in an article from a website, import an EPUB, or simply state a topic in your native or target language, and get a translation. It uses either Google's free AI Studio API keys, or OpenRouter. Translating an entire epub is about $1 on OpenRouter with good-quality but cheap models, and you can export your translation for your own ereader. You can also slowly trickle in the translation with Google's API key, which has a free quota. A conversation about any topic of your choosing is a fraction of a cent.
 
-Since the main focus is on long-form text, the app is build around that, with features like quickly flipping back and forth between languages or viewing the languages interspered with one another.
+Since the main focus is on long-form text, the app is built around that, with features like quickly flipping back and forth between languages or viewing the languages interspersed with one another.
 
 The app also includes a spaced-repetition flashcard system that integrates with the text (highlighting vocabulary from your deck in the text, requesting specific terms in the translation, and allowing easy export of any term from your text to a new card).
 
@@ -67,8 +67,9 @@ Under development, and need some work: courses and clozes.
   the app fill the gaps a few at a time.
 - **Grammar courses.** Authored courses that teach one grammar point from zero, then hand what you
   learned to the scheduler. Spanish ships four: the preterite, the imperfect, choosing between the
-  two, and *por* against *para*. Lessons introduce a couple of forms at a time and spend most of
-  their length on practice.
+  two, and *por* against *para*. Lessons introduce a couple of forms at a time, then have you type
+  them into sentences and short stories. The app checks each answer, says why, and brings back what
+  you missed.
 - **Cloze bank.** Fill-in-the-blank practice built from sentences you already own: the pages of
   your books you've actually read, your texts and chats, the dictionary's examples and your cards'
   own. A sitting is made of the words you most need right now — the ones you missed today, the ones
@@ -115,7 +116,8 @@ spoken audio and offline definitions.
   local. Airplane mode breaks nothing except generating new material.
 - **Your data is a file.** One database plus media folders in app storage. Export your vocabulary as
   a standard Anki `.apkg` any time, or take a full backup — database, media, settings — as a single
-  zip from Settings and restore it on another device.
+  zip from Settings and restore it on another device. Pick a folder there and a fresh backup is
+  saved to it about once a week.
 
 ## Why it works this way
 

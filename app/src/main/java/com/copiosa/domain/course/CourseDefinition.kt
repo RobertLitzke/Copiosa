@@ -121,20 +121,42 @@ data class LessonDefinition(
     val teachingSteps: Int get() = segments.count { it is AuthoredSegment.Didactic }
 
     /**
-     * The lesson's hand-written practice, in authoring order. This is the offline floor of a
-     * non-morphological lesson, and the pool its warm-ups, checkups and micro-lessons draw from.
+     * The hand-written items anything else may draw on: warm-ups, checkups and micro-lessons. Reading
+     * items and stories stay out, because the first are an introduction and the second only make
+     * sense in order.
      */
-    val authoredItems: List<AuthoredChoiceItem>
-        get() = segments.filterIsInstance<AuthoredSegment.AuthoredDrill>().flatMap { it.items }
+    val bank: List<AuthoredItem>
+        get() = segments.flatMap {
+            when (it) {
+                is AuthoredSegment.ChoiceDrill -> if (it.story) emptyList() else it.items
+                is AuthoredSegment.TypedDrill -> if (it.story) emptyList() else it.items
+                else -> emptyList()
+            }
+        }
 
-    /** Every card the sitting means to ask, engine drills, authored banks and LLM slots alike. */
+    /** Every hand-written item, stories and reading questions included. */
+    val authoredItems: List<AuthoredItem>
+        get() = segments.flatMap {
+            when (it) {
+                is AuthoredSegment.ChoiceDrill -> it.items
+                is AuthoredSegment.TypedDrill -> it.items
+                is AuthoredSegment.ReadingDrill -> it.items
+                else -> emptyList()
+            }
+        }
+
+    /** Whether this lesson trains a choice rather than a form, so its sentences are its material. */
+    val trainsChoice: Boolean get() = scope.contrastCategory != null
+
+    /** Every question the sitting asks. The optional extras are not counted. */
     val practiceItems: Int
         get() = segments.sumOf {
             when (it) {
                 is AuthoredSegment.EngineDrill -> it.itemCount
-                is AuthoredSegment.LlmSlot -> it.itemCount
-                is AuthoredSegment.AuthoredDrill -> it.itemCount
-                is AuthoredSegment.Didactic -> 0
+                is AuthoredSegment.ChoiceDrill -> it.items.size
+                is AuthoredSegment.TypedDrill -> it.items.size
+                is AuthoredSegment.ReadingDrill -> it.items.size
+                is AuthoredSegment.LlmSlot, is AuthoredSegment.Didactic -> 0
             }
         }
 }

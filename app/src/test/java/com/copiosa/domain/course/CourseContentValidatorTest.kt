@@ -24,14 +24,14 @@ class CourseContentValidatorTest {
     )
     private val forms = ScopeFormIndex.build(spec, preterite)
 
-    private fun slot(kind: LlmSlotKind = LlmSlotKind.CLOZE, count: Int = 4) =
-        AuthoredSegment.LlmSlot(kind, count, "brief")
+    private fun slot(count: Int = 4) = AuthoredSegment.LlmSlot(count, "brief")
 
     private fun item(
         sentence: String = "Ayer ${ClozeItem.BLANK} tarde.",
         options: List<String> = listOf("llegué", "llegaba"),
         answerIndex: Int = 0,
-    ) = CourseContentParser.ItemDto(sentence, options, answerIndex)
+        translation: String? = "A translation.",
+    ) = CourseContentParser.ItemDto(sentence, options, answerIndex, translation = translation)
 
     @Test
     fun `well-formed preterite items pass`() {
@@ -44,8 +44,7 @@ class CourseContentValidatorTest {
             ),
             forms,
         )
-        assertTrue(segment is ClozeSegment)
-        assertEquals(3, (segment as ClozeSegment).items.size)
+        assertEquals(3, segment?.items?.size)
     }
 
     @Test
@@ -65,7 +64,7 @@ class CourseContentValidatorTest {
 
     @Test
     fun `a verb outside the bundled lexicon is given the benefit of the doubt`() {
-        // The lexicon carries 200 verbs; a sentence may legitimately use one it doesn't know, and
+        // The lexicon carries 201 verbs; a sentence may legitimately use one it doesn't know, and
         // rejecting those would gut the generated content for no gain.
         val segment = CourseContentValidator.validate(
             slot(count = 2), preterite,
@@ -75,8 +74,7 @@ class CourseContentValidatorTest {
             ),
             forms,
         )
-        assertNotNull(segment)
-        assertEquals(2, (segment as ClozeSegment).items.size)
+        assertEquals(2, segment?.items?.size)
     }
 
     @Test
@@ -94,6 +92,10 @@ class CourseContentValidatorTest {
             item(options = listOf("llegué", "")),
             item(options = listOf("llegué", "Llegué")),
             item(sentence = "Ayer llegué tarde."), // no blank
+            item(sentence = "___ tarde ayer."), // would lose its capital
+            item(sentence = "Ayer llegué y ___ tarde."), // shows the answer
+            item(translation = null),
+            item(translation = " "),
         )
         for (bad in broken) {
             assertNull(
@@ -135,21 +137,19 @@ class CourseContentValidatorTest {
         val segment = CourseContentValidator.validate(
             slot(), contrast, varied, ScopeFormIndex.build(spec, contrast),
         )
-        assertTrue(segment is ClozeSegment)
-        assertEquals("preterite_imperfect", (segment as ClozeSegment).category)
+        assertEquals("preterite_imperfect", segment?.category)
     }
 
     @Test
-    fun `pi items need no blank and become a pi segment`() {
-        val items = listOf(
-            item("Llegué tarde a la reunión.", listOf("yo", "él"), 0),
-            item("Llegaron tarde a la reunión.", listOf("nosotros", "ellos"), 1),
+    fun `a por-para item must offer exactly por and para`() {
+        val scope = LessonScope(contrastCategory = "por_para")
+        val good = listOf(
+            item("Esto es ${ClozeItem.BLANK} ti.", listOf("por", "para"), 1),
+            item("Gracias ${ClozeItem.BLANK} todo.", listOf("por", "para"), 0),
         )
-        val segment = CourseContentValidator.validate(
-            slot(LlmSlotKind.PI, count = 2), preterite, items, forms,
-        )
-        assertTrue(segment is PiSegment)
-        assertEquals(2, (segment as PiSegment).items.size)
+        val bad = item("Voy ${ClozeItem.BLANK} casa.", listOf("a", "para"), 0)
+        val segment = CourseContentValidator.validate(slot(), scope, good + bad, ScopeFormIndex.EMPTY)
+        assertEquals(good.map { it.sentence }, segment?.items?.map { it.sentence })
     }
 
     @Test
@@ -158,7 +158,7 @@ class CourseContentValidatorTest {
             item("Sentence $it ${ClozeItem.BLANK}.", listOf("comí", "comía"), 0)
         }
         val segment = CourseContentValidator.validate(slot(count = 4), preterite, many, forms)
-        assertEquals(4, (segment as ClozeSegment).items.size)
+        assertEquals(4, segment?.items?.size)
     }
 
     @Test

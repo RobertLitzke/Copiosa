@@ -2,7 +2,6 @@ package com.copiosa.domain.course
 
 import com.copiosa.domain.conjugation.ConjugationSpec
 import com.copiosa.domain.routine.ClozeItem
-import com.copiosa.domain.routine.PiItem
 
 /**
  * Every form the bundled lexicon can spell, split by whether it belongs to the lesson's tenses.
@@ -14,7 +13,7 @@ class ScopeFormIndex(
     private val otherTenses: Set<String>,
 ) {
     /**
-     * The verdict on one candidate answer. Deliberately three-valued: the lexicon holds 200 verbs,
+     * The verdict on one candidate answer. Deliberately three-valued: the lexicon holds 201 verbs,
      * so "the engine has never heard of this word" is common and innocent — a generated sentence may
      * legitimately use a verb the drill doesn't carry. Only a form the engine positively recognises
      * as belonging to a *different* paradigm is a real error, and that is the one this catches: an
@@ -59,66 +58,74 @@ class ScopeFormIndex(
 }
 
 /**
- * Turns parsed lesson items into playable segments, dropping anything that fails inspection.
+ * Turns the model's extra sentences into playable items, dropping anything that fails inspection.
  *
- * A grammar course gets a check the routine's validator can't have: the engine itself adjudicates
- * whether a generated answer is a form of the paradigm the lesson is teaching. Content nobody
- * reviewed therefore cannot contradict what the same session grades.
- *
- * Items are requested over-strength (see [OVER_REQUEST]) and validated down to the authored count.
+ * The conjugation engine decides whether an answer is a form the lesson teaches, so a sentence nobody
+ * reviewed cannot contradict what the lesson itself grades. Items are requested over-strength (see
+ * [OVER_REQUEST]) and validated down to the authored count.
  */
 object CourseContentValidator {
 
-    /** Ask for half again as many items as needed, so rejects don't shorten the lesson. */
+    /** Ask for half again as many items as needed, so rejects don't empty the round. */
     const val OVER_REQUEST = 1.5
 
     fun requestCount(itemCount: Int): Int = kotlin.math.ceil(itemCount * OVER_REQUEST).toInt()
 
-    /** Validates one slot's items into a segment, or null when too few survive to be worth showing. */
+    /** Validates one slot's items, or null when too few survive to be worth showing. */
     fun validate(
         slot: AuthoredSegment.LlmSlot,
         lessonScope: LessonScope,
         items: List<CourseContentParser.ItemDto>,
         forms: ScopeFormIndex,
-    ): LessonSegment? {
-        val kept = items.filter { isUsable(it, slot.kind, forms) }.take(slot.itemCount)
+    ): ClozeSegment? {
+        val allowed = PREPOSITIONS.takeIf { lessonScope.contrastCategory == POR_PARA }
+        val kept = items.filter { isUsable(it, forms, allowed) }
+            .distinctBy { it.sentence.trim().lowercase() }
+            .take(slot.itemCount)
         if (kept.size < MIN_ITEMS) return null
 
-        // A contrast drill measures discrimination, so it must not be answerable by always picking
-        // one side — the rule the routine's contrast cloze follows, enforced here after the fact.
-        if (slot.kind == LlmSlotKind.CLOZE && lessonScope.contrastCategory != null && kept.size >= 3 &&
-            kept.all { it.answerIndex == kept.first().answerIndex }
-        ) {
-            return null
+        // Practice in choosing must not be answerable by always choosing the same thing. For a pair
+        // like por and para that means the word; for two tenses it means the position.
+        if (lessonScope.contrastCategory != null && kept.size >= 3) {
+            val sides = kept.map { if (allowed != null) it.options[it.answerIndex].trim().lowercase() else "${it.answerIndex}" }
+            if (sides.distinct().size == 1) return null
         }
 
-        return when (slot.kind) {
-            LlmSlotKind.CLOZE -> ClozeSegment(
-                items = kept.map { ClozeItem(it.sentence.trim(), it.options, it.answerIndex, it.explanation) },
-                category = lessonScope.contrastCategory,
-            )
-
-            LlmSlotKind.PI -> PiSegment(
-                items = kept.map { PiItem(it.sentence.trim(), it.options, it.answerIndex, it.explanation) },
-                category = lessonScope.contrastCategory,
-            )
-        }
+        return ClozeSegment(
+            items = kept.map {
+                LessonChoiceItem(
+                    sentence = it.sentence.trim(),
+                    options = it.options.map(String::trim),
+                    answerIndex = it.answerIndex,
+                    explanation = it.explanation?.trim()?.takeIf(String::isNotEmpty),
+                    translation = it.translation?.trim(),
+                )
+            },
+            category = lessonScope.contrastCategory,
+        )
     }
 
     private fun isUsable(
         item: CourseContentParser.ItemDto,
-        kind: LlmSlotKind,
         forms: ScopeFormIndex,
+        allowed: Set<String>?,
     ): Boolean {
-        if (item.sentence.isBlank()) return false
+        // Exactly one gap, and not at the start, where the answer would need a capital.
+        if (item.sentence.split(ClozeItem.BLANK).size != 2) return false
+        if (item.sentence.trimStart().startsWith(ClozeItem.BLANK)) return false
+        if (item.translation.isNullOrBlank()) return false
         if (item.options.size !in MIN_OPTIONS..MAX_OPTIONS) return false
         if (item.answerIndex !in item.options.indices) return false
         if (item.options.any { it.isBlank() }) return false
-        if (item.options.distinctBy { it.trim().lowercase() }.size != item.options.size) return false
-        // A cloze must actually have a gap to fill.
-        if (kind == LlmSlotKind.CLOZE && !item.sentence.contains(ClozeItem.BLANK)) return false
+        val options = item.options.map { it.trim().lowercase() }
+        if (options.distinct().size != options.size) return false
+        if (allowed != null && options.toSet() != allowed) return false
 
-        val answer = item.options[item.answerIndex]
+        val answer = options[item.answerIndex]
+        // The answer standing elsewhere in the sentence gives it away. The prepositions are too
+        // common for that to mean anything.
+        val rest = item.sentence.lowercase().split(NOT_LETTERS)
+        if (allowed == null && answer in rest) return false
         if (answer.none { it.isWhitespace() }) {
             return forms.verdict(answer) != ScopeFormIndex.Verdict.WRONG_TENSE
         }
@@ -128,4 +135,7 @@ object CourseContentValidator {
     private const val MIN_ITEMS = 2
     private const val MIN_OPTIONS = 2
     private const val MAX_OPTIONS = 4
+    private const val POR_PARA = "por_para"
+    private val PREPOSITIONS = setOf("por", "para")
+    private val NOT_LETTERS = Regex("[^\\p{L}]+")
 }

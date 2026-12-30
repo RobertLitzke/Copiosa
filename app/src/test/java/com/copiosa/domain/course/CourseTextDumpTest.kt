@@ -32,9 +32,8 @@ import java.io.File
  * have not changed since the last dump, or Gradle skips the task as up to date and you quietly read
  * yesterday's file.
  *
- * The tense courses dump prose only, because their practice is generated. A course that
- * carries its own items ([AuthoredSegment.AuthoredDrill]) dumps those too, so its whole
- * content — teaching and practice alike — is reworkable from the JSON.
+ * Hand-written items are dumped in full beside the teaching. Drills and the optional extras are
+ * generated, so only their settings appear.
  *
  * Going the other way is deliberately manual: the JSON carries every authored string with the
  * indices that locate it in [CourseDefinition], but nothing here writes Kotlin, because prose is
@@ -63,7 +62,7 @@ class CourseTextDumpTest {
         put(
             "_readme",
             "Authored text for one course. 'teach' segments and the lesson title/tagline carry " +
-                "the prose, and 'authored' segments carry the hand-written practice items in " +
+                "the prose, and 'choice', 'typed' and 'reading' segments carry the hand-written items in " +
                 "full — both are yours to rework. 'drill' and 'llm' segments are generated at " +
                 "play time and appear unedited, so the rhythm of a sitting stays visible while " +
                 "you write. Prose keeps the app's inline markup: **bold** and *italic*. " +
@@ -127,15 +126,25 @@ class CourseTextDumpTest {
 
                     is AuthoredSegment.LlmSlot -> {
                         put("kind", "llm")
-                        put("slot", segment.kind.name.lowercase())
                         put("itemCount", segment.itemCount)
                         put("brief", segment.brief)
                     }
 
-                    is AuthoredSegment.AuthoredDrill -> {
-                        put("kind", "authored")
-                        put("itemCount", segment.itemCount)
-                        put("items", items(segment))
+                    is AuthoredSegment.ChoiceDrill -> {
+                        put("kind", "choice")
+                        put("story", segment.story)
+                        put("items", items(segment.items))
+                    }
+
+                    is AuthoredSegment.TypedDrill -> {
+                        put("kind", "typed")
+                        put("story", segment.story)
+                        put("items", items(segment.items))
+                    }
+
+                    is AuthoredSegment.ReadingDrill -> {
+                        put("kind", "reading")
+                        put("items", items(segment.items))
                     }
                 }
             }
@@ -146,14 +155,26 @@ class CourseTextDumpTest {
      * A bank's items in full. Unlike a drill or an LLM slot, this is not context around the prose —
      * it *is* the lesson's practice, written by hand, so every string of it travels.
      */
-    private fun items(segment: AuthoredSegment.AuthoredDrill): JsonArray = buildJsonArray {
-        segment.items.forEachIndexed { index, item ->
+    private fun items(items: List<AuthoredItem>): JsonArray = buildJsonArray {
+        items.forEachIndexed { index, item ->
             addJsonObject {
                 put("i", index)
                 put("sentence", item.sentence)
-                putJsonArray("options") { item.options.forEach { add(it) } }
-                put("answerIndex", item.answerIndex)
-                put("answer", item.answer)
+                when (item) {
+                    is AuthoredChoiceItem -> {
+                        putJsonArray("options") { item.options.forEach { add(it) } }
+                        put("answerIndex", item.answerIndex)
+                        put("answer", item.answer)
+                    }
+
+                    is AuthoredTypedItem -> {
+                        put("infinitive", item.infinitive)
+                        put("cell", item.cell.slug)
+                        put("answer", item.answer)
+                        put("choosesTense", item.choosesTense)
+                    }
+                }
+                put("translation", item.translation)
                 put("explanation", item.explanation)
             }
         }

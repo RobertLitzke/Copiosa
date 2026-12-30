@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
  * Parses the single consolidated lesson-content response into per-slot DTOs keyed by the slot index
  * that was requested. Forgiving in exactly the way `RoutineContentParser` is — fences and stray prose
  * stripped, unknown keys tolerated, light garbling repaired — and it never throws: an unparseable
- * response yields an empty map, and the builder falls back to engine drills.
+ * response yields an empty map, and the wrap-up says there was nothing to add.
  */
 object CourseContentParser {
 
@@ -18,6 +18,7 @@ object CourseContentParser {
         val options: List<String> = emptyList(),
         val answerIndex: Int = -1,
         val explanation: String? = null,
+        val translation: String? = null,
     )
 
     @Serializable

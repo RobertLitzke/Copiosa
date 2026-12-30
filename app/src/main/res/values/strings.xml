@@ -237,6 +237,13 @@
     <string name="settings_backup_restore">Restore</string>
     <string name="settings_backup_saved">Backup saved</string>
     <string name="settings_backup_failed">Something went wrong — nothing was changed</string>
+    <string name="settings_auto_backup_desc">Pick a folder and Copiosa saves a full backup there about once a week, keeping the newest three.</string>
+    <string name="settings_auto_backup_on">Backing up to “%1$s” about once a week, keeping the newest three.</string>
+    <string name="settings_auto_backup_last">Last automatic backup: %1$s</string>
+    <string name="settings_auto_backup_failed">The last automatic backup didn\'t work. Check that the folder still exists and has space, or choose it again.</string>
+    <string name="settings_auto_backup_choose">Choose folder</string>
+    <string name="settings_auto_backup_change">Change folder</string>
+    <string name="settings_auto_backup_off">Turn off</string>
     <string name="settings_restore_confirm_title">Restore from backup?</string>
     <string name="settings_restore_confirm_body">All current data will be replaced by the backup. The app will close when finished — reopen it to continue.</string>
 
@@ -1032,6 +1039,10 @@
     <string name="course_prereq_notice">Best after: %1$s</string>
     <string name="course_lesson_minutes">%1$d min</string>
     <string name="course_lesson_in_progress">in progress</string>
+    <string name="course_lesson_last_accuracy">%1$d%% last time</string>
+    <string name="course_retake_title">Take it again?</string>
+    <string name="course_retake_body">You have finished this lesson. Taking it again builds a new sitting with fresh practice, which may use your model.</string>
+    <string name="course_retake_confirm">Take again</string>
     <string name="course_detail_overline">COURSE · TENSES</string>
     <string name="course_open_course">Open course</string>
     <string name="course_progress_summary">%1$d of %2$d · %3$d%%</string>
@@ -1066,7 +1077,22 @@
     <string name="course_finish">Finish</string>
     <string name="course_wrap_title">Lesson complete</string>
     <string name="course_wrap_accuracy">%1$d of %2$d correct</string>
-    <string name="course_feedback_loading">Looking at what tripped you up…</string>
+    <string name="lesson_review_kicker">One more time · what you missed</string>
+    <string name="lesson_extra_kicker">Extra practice · written by the AI</string>
+    <string name="lesson_missed_heading">TO LOOK AT AGAIN</string>
+    <string name="lesson_you_gave">You answered: %1$s</string>
+    <string name="lesson_explain_mistakes">Explain my mistakes</string>
+    <string name="lesson_more_sentences">More sentences like these</string>
+    <string name="lesson_ai_failed">Nothing came back. Check your connection and try again.</string>
+    <string name="lesson_type_verb">Write the verb</string>
+    <string name="lesson_choose_tense">Write the verb in the tense that fits</string>
+    <string name="lesson_choose">Pick the answer that fits</string>
+    <string name="lesson_read">Read it: who, or when?</string>
+    <string name="lesson_show_answer">Show me</string>
+    <string name="lesson_leave_round">Skip the rest</string>
+    <string name="lesson_other_form">“%1$s” is %2$s, %3$s.</string>
+    <string name="lesson_regularised">That is the regular pattern, and this verb breaks it.</string>
+    <string name="lesson_speak">Play the sentence</string>
     <string name="course_wrap_graduated">Course complete! A small set of flashcards has joined your reviews so it stays fresh.</string>
 
     <string name="conj_card_title">Conjugation drill</string>

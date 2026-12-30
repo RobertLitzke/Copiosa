@@ -9,14 +9,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Builds the *single* LLM request that fills a lesson's practice slots, mirroring
- * `RoutineContentPrompt`'s contract: one system prompt fixing the persona and a strict JSON schema,
- * one user request enumerating slots by id (the slot's index within the lesson's authored segments,
- * so duplicates are unambiguous).
+ * Builds the one request behind the wrap-up's "more sentences": a system prompt fixing the persona
+ * and a strict JSON schema, and a user request listing the lesson's slots by id.
  *
- * What is asked for is deliberately narrow. The teaching itself is authored and the paradigm tables
- * come off the engine; the model supplies only *contextual* practice — sentences in which the taught
- * form has to be chosen — because that is the part that benefits from being fresh each sitting.
+ * What is asked for is narrow. The teaching and the lesson's own practice are written by hand; the
+ * model only adds fresh sentences of the same kind for a learner who wants more.
  */
 @Singleton
 class CourseContentPrompt @Inject constructor() {
@@ -38,11 +35,14 @@ class CourseContentPrompt @Inject constructor() {
             append("$target teacher writing practice items for one grammar lesson, for a ")
             append("$native-speaking learner at CEFR ${level.name}. Generate every requested slot in one go.\n\n")
             append("Write every $target sentence at approximately ${level.name}, in plain everyday register. ")
-            append("Write explanations in $native, one short sentence each.\n\n")
+            append("Give every sentence a natural $native translation, and explain each answer in $native ")
+            append("in one short sentence.\n\n")
             append("Rules:\n")
             append("- Each item has exactly one defensible answer. The sentence's own context must decide it — ")
             append("never leave two options equally correct.\n")
-            append("- Cloze items: put \"${ClozeItem.BLANK}\" where the answer goes, exactly once. ")
+            append("- Every sentence must be something a native speaker would really say. ")
+            append("Check that it makes sense as a whole before you keep it.\n")
+            append("- Put \"${ClozeItem.BLANK}\" where the answer goes, exactly once and never as the first word. ")
             append("The options are the candidate forms; \"answerIndex\" is 0-based into that list.\n")
             append("- Vary which option index is correct across items, and vary the grammatical person. ")
             append("A learner must not be able to score by always picking the same slot.\n")
@@ -52,7 +52,7 @@ class CourseContentPrompt @Inject constructor() {
             append("- Keep sentences short and concrete. No proper nouns the learner would not know.\n\n")
             append("Output ONLY a single JSON object, no prose and no code fences: ")
             append("{\"slots\":[{\"id\":<int>,\"items\":[{\"sentence\":..,\"options\":[..],")
-            append("\"answerIndex\":<int>,\"explanation\":..}]}]}. ")
+            append("\"answerIndex\":<int>,\"translation\":..,\"explanation\":..}]}]}. ")
             append("Echo each requested id exactly. Use plain double-quoted strings.")
         }
     }
@@ -66,25 +66,14 @@ class CourseContentPrompt @Inject constructor() {
         lesson: LessonDefinition,
         slots: List<IndexedValue<AuthoredSegment.LlmSlot>>,
         spec: ConjugationSpec?,
-        vocab: List<String>,
     ): String = buildString {
         append("Course: ${course.title} — ${course.blurb}\n")
         append("Lesson: ${lesson.title}.\n")
         append("Scope: ${describeScope(lesson.scope, spec)}\n")
-        if (vocab.isNotEmpty()) {
-            append("Recycle these recently-studied words where natural: ${vocab.joinToString(", ")}.\n")
-        }
         append("\nGenerate these slots:\n")
         for ((index, slot) in slots) {
             val count = CourseContentValidator.requestCount(slot.itemCount)
-            append("- id $index: $count ")
-            append(
-                when (slot.kind) {
-                    LlmSlotKind.CLOZE -> "cloze items"
-                    LlmSlotKind.PI -> "referential items (a fully conjugated sentence with the subject " +
-                        "pronoun omitted; the options are candidate subjects and the verb ending alone must reveal which)"
-                },
-            )
+            append("- id $index: $count cloze items")
             append(". ").append(slot.brief.replace('\n', ' ')).append("\n")
         }
         append("\nGenerate more items than asked only where stated; extras let me drop any that don't fit.")
@@ -133,7 +122,7 @@ class CourseContentPrompt @Inject constructor() {
             if (examples.isNotEmpty()) append(" (e.g. ").append(examples.joinToString(", ")).append(")")
         }
         if (scope.contrastCategory != null) {
-            append("; the learner must choose between them, so both must be genuinely available")
+            append("; the learner must choose between them, so both must be real possibilities")
         }
         append(".")
     }

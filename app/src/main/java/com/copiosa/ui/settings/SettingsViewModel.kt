@@ -7,6 +7,8 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.copiosa.data.backup.AutoBackupManager
+import com.copiosa.data.backup.AutoBackupState
 import com.copiosa.data.backup.BackupService
 import com.copiosa.data.settings.AppSettings
 import com.copiosa.data.settings.SettingsRepository
@@ -55,6 +57,7 @@ class SettingsViewModel @Inject constructor(
     private val ttsEngine: TtsEngine,
     private val scheduler: SpacedRepetitionScheduler,
     private val backupService: BackupService,
+    private val autoBackupManager: AutoBackupManager,
     private val usageRepo: LlmUsageRepository,
 ) : ViewModel() {
 
@@ -243,6 +246,12 @@ class SettingsViewModel @Inject constructor(
                 .fold({ BackupStatus.DONE }, { BackupStatus.ERROR })
         }
     }
+
+    val autoBackup: StateFlow<AutoBackupState> = autoBackupManager.state
+
+    fun chooseBackupFolder(tree: Uri) = autoBackupManager.chooseFolder(tree)
+
+    fun turnOffAutoBackup() = autoBackupManager.turnOff()
 
     /**
      * Restores from the backup at [uri]. On success [onRestored] runs — the caller uses it to kill

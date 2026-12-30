@@ -479,7 +479,7 @@ private val BLANK_RUN = Regex("_{3,}")
  * same thing twice and buries the comparison in a vocabulary list.
  */
 @Composable
-private fun OptionRow(
+internal fun OptionRow(
     letter: Char,
     option: String,
     isAnswer: Boolean,

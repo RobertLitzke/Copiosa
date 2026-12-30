@@ -30,10 +30,15 @@ exclude:
   - parir       # "to give birth"; collides across parar's and parecer's paradigms
   - coser       # "to sew"; collides with cocer and is rare in the corpus
 
+# Verbs carried although their frequency alone would not earn them a place.
+include:
+  - andar       # anduve: the one strong u-stem preterite the top 200 misses
+
 # English glosses shown beside the infinitive on a produce prompt. Kept flat because they are
 # one-liners; a verb block below may override its own.
 glosses:
   tener: to have
+  andar: to walk
   poder: to be able
   saber: to know (a fact)
   hacer: to do, to make
@@ -357,6 +362,38 @@ verbs:
   # an i, so the dropped-i class is the honest label.
   reír:
     gloss: to laugh
+    # The dump has the pre-2010 spelling. "Rio" is one syllable for spelling purposes, so it takes
+    # no accent (RAE, Ortografía, 2010), like "dio" and "vio".
+    forms:
+      pret.3s: rio
     classes:
       pret.3s: orth_i_loss
       pret.3p: orth_i_loss
+
+  # -- Third person only -----------------------------------------------------------------------
+  # What pleases, hurts or happens is the subject, so "gusté" or "ocurriste" is a cell nobody needs
+  # to produce. The other persons stay in the reference tables and out of the cards.
+  gustar:
+    restriction:
+      persons: [EL, ELLOS]
+  encantar:
+    restriction:
+      persons: [EL, ELLOS]
+  doler:
+    restriction:
+      persons: [EL, ELLOS]
+  importar:
+    restriction:
+      persons: [EL, ELLOS]
+  interesar:
+    restriction:
+      persons: [EL, ELLOS]
+  significar:
+    restriction:
+      persons: [EL, ELLOS]
+  suceder:
+    restriction:
+      persons: [EL, ELLOS]
+  ocurrir:
+    restriction:
+      persons: [EL, ELLOS]

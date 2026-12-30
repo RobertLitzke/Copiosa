@@ -22,7 +22,7 @@ The app schedules every flashcard with **FSRS** (Free Spaced Repetition Schedule
 
 #### 1.2 Retrieval practice (the testing effect)
 
-Actively retrieving an answer strengthens memory far more than re-reading it (Roediger & Karpicke, 2006). The review flow is built around retrieval: the learner sees one side, commits to an answer mentally, reveals, then self-grades on the standard four-point scale (**Again / Hard / Good / Easy**). "Again"-graded cards are re-queued to the end of the same session, Anki-style, so a failed retrieval is retried while the session is still warm.
+Actively retrieving an answer strengthens memory far more than re-reading it (Roediger & Karpicke, 2006). The review flow is built around retrieval: the learner sees one side, commits to an answer mentally, reveals, then self-grades on the standard four-point scale (**Again / Hard / Good / Easy**). Cards still in their short learning or relearning steps after a grade ("Again", but also "Hard" on a lapsed card) are re-queued to the end of the same session, Anki-style, so a failed retrieval is retried while the session is still warm.
 
 #### 1.3 Desirable difficulties
 
@@ -101,8 +101,8 @@ well-scheduled retrieval teaches the preterite to someone who has never been sho
 courses** ([domain/course/](../app/src/main/java/com/copiosa/domain/course/)) are the explicit-instruction
 half: authored curricula of ~10-15-minute lessons, taken over two to three weeks, that state what a
 tense means, show its paradigm, walk its irregular patterns, and drill each as it lands. The same
-machinery teaches a point with no paradigm behind it — `es_por_para` carries its practice items in
-the catalog beside the prose, since a preposition choice cannot be generated from the lexicon.
+machinery teaches a point with no paradigm behind it: `es_por_para` is made of hand-written sentences
+only, since a preposition choice cannot be generated from the lexicon.
 
 Several well-evidenced choices are built into the shape rather than added on top:
 
@@ -135,15 +135,23 @@ Several well-evidenced choices are built into the shape rather than added on top
 - **Generation over recognition where the pattern is the point.** The `generalize` card type enters
   precisely at the lessons that teach a rule — it asks about a verb the learner has never drilled, so
   the rule is the only route to the answer.
+- **Production the app can check.** The learner types the form and the app grades it, accents
+  included, instead of asking how well they think they did. A miss is explained at once, naming the
+  form that was written instead, and the question comes back before the sitting ends.
+- **Meaning first, inside the lesson.** The first uses of a tense arrive with its first endings, and
+  short reading questions (who, or when?) come before the learner has to write. This is §3.1's
+  referential activity, written by hand.
+- **Connected text.** Several lessons end on a short story finished one verb at a time. Preterite and
+  imperfect are told apart by what a verb does in a story, which single sentences show poorly.
 - **Contrast after competence.** The preterite↔imperfect course is a separate unit taken after both
   tenses, because a discrimination drill is meaningless while either form is still being assembled.
   It bucket-shares with the existing `preterite_imperfect` contrast category (§3.3), so course and
   routine practice train one mastery estimate.
 
-The teaching prose is authored; only contextual practice items are generated, and a generated item's
-answer is adjudicated by the conjugation engine before it can be shown — explicit instruction is
-exactly where a plausible-but-wrong explanation does the most damage, so the accurate half is the
-half that isn't improvised.
+The prose and the sentences are both authored. A language model is only used if the learner asks for
+more sentences at the end, and the conjugation engine checks each answer before it is shown. Explicit
+instruction is where a plausible but wrong explanation does the most damage, so none of it is
+improvised.
 
 **Retention, and where it hands off.** Graduating a course mints flashcards into the ordinary deck
 (cloze sentences for usage, paradigm cards drawn from the learner's *own* weakest cells), so from

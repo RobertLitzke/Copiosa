@@ -12,7 +12,7 @@ files in four layers that only point downward:
 ```
 ui/        Compose screens + ViewModels (23), navigation, theming/skins
 domain/    Pure Kotlin logic: prompts, FSRS, routine planning, quiz generation, conjugation, courses, parsing
-data/      Room (DB v47), repositories, LLM providers, TTS, Anki interop, EPUB import, generation queues, maintenance, backup
+data/      Room (DB v49), repositories, LLM providers, TTS, Anki interop, EPUB import, generation queues, maintenance, backup
 di/        Hilt modules (DatabaseModule, NetworkModule, QuizModule, MaintenanceModule, CoroutineModule)
 ```
 
@@ -357,7 +357,8 @@ keep it, and Settings → Models shows the month to date.
   alone — FSRS grades the next answer on the time actually elapsed, so no interval is fixed up.
   *Start over* (`FlashcardRepository.resetSchedule`) returns the card to new with its lapse and
   repetition counts zeroed, and keeps the log.
-- **Review UX**: `ReviewScreen` does Again/Hard/Good/Easy with re-queue-on-Again, bidirectional
+- **Review UX**: `ReviewScreen` does Again/Hard/Good/Easy over a `domain/srs/ReviewQueue` (pure;
+  a card still in its short (re)learning steps after any grade comes back this session), bidirectional
   and cloze rendering (`domain/model/Cloze` parses Anki-style `{{c1::…}}`), images, audio, and an
   undo stack (restores the pre-review schedule, deletes its review-log entry, and returns any
   sibling the review had deferred).
@@ -554,7 +555,7 @@ Two more ways to use the bank's sentences, both built on that clip store and tha
 `domain/conjugation/` is **spec-driven**: a `ConjugationSpec` carries one language's ending tables,
 paradigm list, persons and pronouns, derived tenses, transform rules and verb lexicon, and
 `Conjugator` / `ConjugationEngine` / `ConjugationReference` are instances over it holding no language
-data of their own. `ConjugationSpecs.forTag` resolves one; **Spanish** (200 verbs, seven paradigms)
+data of their own. `ConjugationSpecs.forTag` resolves one; **Spanish** (201 verbs, seven paradigms)
 and **European Portuguese** (200 verbs, nine) ship today.
 
 A `DerivedTense` models a paradigm built from another cell rather than from a stem plus an ending —
@@ -592,7 +593,7 @@ intersects with the config's own person list, so it can never re-admit vosotros.
 
 `domain/course/` is the app's taught half: authored curricula that teach one grammar point from
 zero, then hand the material to FSRS. Spanish ships four — `es_preterite` (17 lessons),
-`es_imperfect` (9), `es_past_contrast` (5, soft-prerequisite on both), and `es_por_para` (15, no
+`es_imperfect` (9), `es_past_contrast` (7, soft-prerequisite on both), and `es_por_para` (15, no
 prerequisites). `CourseCatalog.forTag` resolves them like `ConjugationSpecs.forTag` does specs.
 
 **Lessons are deliberately small in scope and long in practice.** A paradigm is six endings and a
@@ -601,14 +602,24 @@ persons at a time (`LessonScope.persons`) with a consolidation lesson putting th
 together before the irregulars start; teaching and practice interleave inside a sitting rather than
 stacking prose in front of cards. `CourseCatalogTest` holds the pacing to that shape: every drill
 must be fillable to its authored length from its own scope, a lesson with most of the paradigm in
-play carries at least twenty practice items, and a long lesson with two drills needs two teaching
+play carries at least twenty questions, and a long lesson with two rounds of practice needs two teaching
 beats.
+
+**The app checks every answer.** `LessonQuestions.of` turns each practice segment into one of two
+shapes, a typed answer or a choice, and `ui/course/QuestionRunner` asks them all. A paradigm card
+that wants a form is typed; one that shows a form becomes a choice between four cells, none spelled
+like the form on screen. `AnswerCheck` grades what was typed against the verb's own paradigm: an
+accent that makes another real form (*hablo* for *habló*) is a miss and the learner is told which
+form they wrote, while one that makes no word (*comi*) counts as right and comes back later. Every
+answer has a reason. Where the author wrote none, `FormNote` works one out from the paradigm.
+Questions missed in a sitting come back in a `ReviewSegment` before the end, unscored, and are listed
+in the wrap-up. Sentences and examples can be played with the on-device voice.
 
 The division of labour is the invariant worth keeping, and it mirrors the reference section's:
 **what a paradigm is** comes off the spec (a `TableBlock` is rendered live by the engine at play
 time, so a lesson's table cannot disagree with what the same session grades), while **what it means
-and when to reach for it** is authored in `domain/course/data/SpanishPastCourses.kt` and
-`SpanishPorParaCourse.kt`. Prose lives in
+and when to reach for it** is authored in `domain/course/data/`, one file per course, in the small
+vocabulary of `CourseAuthoring.kt`. Prose lives in
 Kotlin rather than string resources, deliberately: it is content data like `VerbLexiconData`, and
 keeping it in `domain` is what lets `CourseCatalogTest` replay every authored example — and every
 graduation card's cloze answer — through the conjugator, so a mistyped verb form fails the build
@@ -624,19 +635,21 @@ regular verbs therefore still union to "regular verbs only", and nothing built o
 learner with *dijeron*. `contrastCategory` is the one member that merges by *agreement* rather than
 by union — it is a label, not a narrowing, so a union spanning two buckets names neither.
 
-**A course need not be about morphology.** `es_por_para` teaches a preposition choice, which has no
-paradigm to narrow, so its scopes name **no tenses at all** (`LessonScope.isMorphological` is the
-switch) and carry only the `por_para` bucket. Nothing can be generated for such a lesson, so it
-carries its own practice: `AuthoredSegment.AuthoredDrill` holds hand-written `AuthoredChoiceItem`s
-beside the prose they follow, and `LessonSegmentBuilder` materializes them into the same
-`ClozeSegment` the LLM path produces. Those banks *are* the course — its offline floor, and the pool
-its warm-up, checkup sweep and micro-lesson sample instead of running the drill selector. An
-unfilled `LlmSlot` widens nothing here, because the bank already played in full. `CourseCatalogTest`
-gives the banks the check it gives the tense courses' morphology: one blank per item, an answer
-among the options, an explanation, no sentence opening on the blank (the option text is lower case,
-so it would render uncapitalised), no answer visible outside the blank, and no bank leaning more
-than 70% on one side — a contrast that can be scored by tapping the same word every time is
-teaching a habit rather than a discrimination.
+**Lessons carry their own sentences.** Beside the generated paradigm cards, a lesson holds
+hand-written items next to the teaching they follow: `TypedDrill` (finish the sentence with a verb
+form), `ChoiceDrill` (pick the word) and `ReadingDrill` (what does this sentence say?). A typed item
+names its verb and cell and takes its answer from the engine, so it cannot be misspelled. Either of
+the first two can be a **story**, whose lines are asked in order with the text so far above them;
+stories and reading items are left out of `LessonDefinition.bank`, which is what warm-ups, checkups
+and micro-lessons sample. `CourseCatalogTest` holds every item to its shape: one blank, a
+translation, an explanation, no answer visible outside the blank, and no form the course has not
+taught yet.
+
+**A lesson about a choice never shows a card that names the answer.** A scope with a
+`contrastCategory` marks one (`LessonDefinition.trainsChoice`): preterite against imperfect, or *por*
+against *para*. Such a lesson warms up, checks up and repeats on sentences only, and none of its
+rounds may lean more than 70% on one side. `es_por_para` goes further and names **no tenses at all**
+(`LessonScope.isMorphological` is the switch), since a preposition has no paradigm.
 
 The **warm-up** does not use the union at all. `LessonSegmentBuilder.warmUpItems` samples the last
 few lessons *each through its own scope*, most recent first, because merging loses the correlations
@@ -654,23 +667,21 @@ than failing the plan, which is the one place this deliberately diverges from `R
 retired segment kind therefore costs nothing.
 
 Lessons open in **any order** and prerequisites are a notice, never a lock. `ui/course/` is the hub
-plus the lesson player, which hosts `ConjugationDrillActivity` as a third host and the routine's
-`MultipleChoiceActivity` for cloze/PI beats. The player's **restart** discards the session row and
+plus the lesson player, which borrows the drill's prompt and reveal and the routine's option rows
+but runs its own questions. The player's **restart** discards the session row and
 opens a fresh one (`CourseSessionManager.restart`), rebuilding rather than rewinding: a lesson
 re-taken with the identical twenty cards would measure recognition of that sitting. It is offered in
 every state, including the failure screen, which is the only way out of a sitting whose build died.
 The row is the plan, not the record — graded answers are already in the conjugation stores, so
 discarding it loses a position and nothing else.
 
-- **LLM role** (≤2 calls per lesson, 0 offline): one consolidated call fills the authored `LlmSlot`s
-  with contextual cloze/PI items; an optional second diagnoses the sitting's mistakes on the wrap-up
-  screen. `CourseContentValidator` over-requests 1.5× and validates down, and `ScopeFormIndex` gives
-  it a check the routine validator can't have — the engine adjudicates whether an answer belongs to
-  the paradigm being taught. Its verdict is deliberately three-valued: a form the 200-verb lexicon
-  has never seen is *allowed* (a generated sentence may legitimately use another verb), and only a
-  form positively placed in the **wrong tense** is rejected. Every failure path — no key, offline,
-  unparseable, rejected — drops the slot and widens an engine drill instead, so a lesson always
-  plays.
+- **LLM role** (none in the sitting; two buttons on the wrap-up): "more sentences" fills the lesson's
+  `LlmSlot`s and plays them as an unscored extra round, and "explain my mistakes" diagnoses what was
+  missed. Both run only on a tap and appear only when a key is set, so building a lesson never touches
+  the network. `CourseContentValidator` over-requests 1.5× and validates down, and `ScopeFormIndex`
+  gives it a check the routine validator can't have: the engine decides whether an answer belongs to
+  the paradigm being taught. A form the 201-verb lexicon has never seen is allowed; only one
+  positively placed in the **wrong tense** is rejected.
 - **Retention**, and deliberately not a second scheduler: graduation mints `GRAMMAR` cloze cards
   (authored) and `CONJUGATION` paradigm cards chosen from the learner's *own* weakest
   `conjugation_item_stats` cells, `autoSource = "course:<id>"`, `dueAt` staggered over two weeks —
@@ -678,24 +689,25 @@ discarding it loses a position and nothing else.
   the thing FSRS can't: a failed checkup steps the ladder back one rung *and* `CheckupBucketing`
   attributes the misses to the lessons that taught them, so the hub reopens those lessons'
   micro-lessons. Checkup due-ness is computed on read from `nextCheckupAt` — no background task.
-  Accepted gap: `CheckupBucketing` attributes by conjugation coordinates, which a preposition item
-  does not have, so `es_por_para` graduates its authored cloze cards (and no paradigm cards, its
-  cumulative scope naming no tenses) and drives the ladder, but flags no individual lesson.
+  A tense course's checkup is half paradigm cards and half its own sentences, and a course about a
+  choice uses sentences only. A sentence knows which lesson it was written for and counts toward that
+  lesson alone; a card is attributed by its conjugation coordinates and needs company to count.
 - **Routine hook**: `buildConjugationDrill` steers half its block onto the active course's
   cumulative scope, so routines reinforce what has been taught without running ahead of it.
   `ConjugationDrillContent` is unchanged, so there is no codec or registry impact.
 
 `CourseTextDumpTest` is a utility rather than a test: given `-DcourseDump=<path>` (and optionally
-`-DcourseId`) it writes one course's authored strings to JSON — prose, taglines, and, for a course
-that carries them, every practice item — so the content can be reworked outside the Kotlin. Paths
+`-DcourseId`) it writes one course's authored strings to JSON — prose, taglines and every
+hand-written practice item — so the content can be reworked outside the Kotlin. Paths
 resolve against `app/`, the forked test JVM's working directory. Going back is deliberately manual:
 the `i` indices locate each string in the source, and nothing writes Kotlin, because prose is
 authored beside the scope it describes and a generator would separate the two.
 
 Answers reuse the existing stores rather than adding one: drill grades go through
-`ConjugationDrillRepository.record` (per-item mastery + `activity_proficiency`), and cloze/PI answers
-call `RoutineAdaptation.recordStandalone` on the contrast slug. New tables hold only enrolment,
-per-lesson standing, and sittings. Accepted v1 gap: course cloze/PI answers move proficiency but
+`ConjugationDrillRepository.record` (per-item mastery + `activity_proficiency`), as do typed
+sentences where the tense is given. Answers about a choice call `RoutineAdaptation.recordStandalone`
+on the contrast slug instead. New tables hold only enrolment,
+per-lesson standing, and sittings. Accepted v1 gap: answers about a choice move proficiency but
 leave no append-only log (`activity_attempts.routineRunId` is non-null — the same reason the drill
 has its own tables).
 
@@ -858,7 +870,6 @@ only destructive one rebuilt the quiz tables at v21→22). Highlights:
 | `notes` | vocabulary content | one per word: text, grammar, media, provenance (source conversation, book or routine run — at most one), Anki note pass-through |
 | `cards` | one direction of a note | FSRS state + frozen flag; unique on (noteId, direction); ids are the old flashcard ids |
 | `flashcards` | **view**: a card joined to its note | read-only; the shape the old table had, so existing queries still work |
-| `flashcards_v42` | the pre-split table | superseded by 42→43, kept for one release as a way back; drop it next |
 | `reviews` | review log | append-only, keyed by card id; fuel for future FSRS parameter fitting |
 | `audio_items` | TTS playlist | `filePath` absolute; status drives the render queue; `playedAt` drives retention; `tag` groups a book's chapters into a folder; `kind` says what `text` is (`ARTICLE` prose, `RADIO` a sentence script) |
 | `quiz_pools` / `quiz_cues` | rapid-fire pools | unique per (lang, cueType); pre-rendered audio |
@@ -879,14 +890,18 @@ On-device storage outside the DB: `files/audio/` (playlist and book-chapter `.m4
 Book audio lives in the same `files/audio/` as the playlist, so nothing about paths or backups
 changes — but a novel read aloud is roughly 11 hours and ~330 MB, which the backup zip inherits.
 
-**Backup/restore** (`data/backup/BackupService`): one zip with the checkpointed DB, the media
+**Backup/restore** (`data/backup/BackupService`): one zip with a checked snapshot of the DB (copied
+inside a write transaction, so a backup can run while the app is in use), the media
 folders, and the DataStore preference files — excluding the re-downloadable TTS model and
 dictionary packs and the device-bound API keys. Restore stages to a temp dir first, swaps the live
 files, then the app kills its own process (Room/DataStore hold pre-restore state).
+`AutoBackupManager` writes the same zip about weekly to a folder picked in Settings, driven by
+`AutoBackupTask`; `AutoBackupPolicy` holds the naming and keep-three rules, and only ever deletes
+files whose name it produced. Its own state is in the `auto_backup` preferences file, outside the zip.
 
 ## Testing
 
-Unit tests (`app/src/test/`, ~78 files, ~708 tests) concentrate on the domain layer: FSRS scheduling,
+Unit tests (`app/src/test/`, ~148 files, ~1,160 tests) concentrate on the domain layer: FSRS scheduling,
 routine planning/validation/parsing, prompt parsing, cue generation with ICU parity, the per-language
 conjugation golden replays (8,400 Spanish cells + 10,800 Portuguese) plus the hand-written Portuguese
 paradigm check, EPUB parsing and section alignment, Anki round-trip against real SQLite (sqlite-jdbc),
@@ -902,7 +917,8 @@ restructures data, 42→43 (the notes/cards split, `di/Migration42To43.kt`), als
 a pulled device database and checks that no card, schedule or review went missing, which is worth
 doing before that build reaches a phone. `PreMigrationSnapshot` copies the database file aside on
 the device before that migration runs. Run with `.\gradlew.bat :app:testDebugUnitTest`. There
-are no instrumented UI tests; device smoke testing is manual.
+are no instrumented UI tests; device smoke testing is manual. `.github/workflows/tests.yml` runs the
+unit tests on every push and pull request.
 
 ## Conventions and invariants
 

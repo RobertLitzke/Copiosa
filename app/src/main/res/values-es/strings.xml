@@ -174,6 +174,13 @@
     <string name="settings_backup_restore">Restaurar</string>
     <string name="settings_backup_saved">Copia guardada</string>
     <string name="settings_backup_failed">Algo salió mal — no se cambió nada</string>
+    <string name="settings_auto_backup_desc">Elige una carpeta y Copiosa guardará ahí una copia completa más o menos una vez por semana, conservando las tres más recientes.</string>
+    <string name="settings_auto_backup_on">Copia en «%1$s» más o menos una vez por semana, conservando las tres más recientes.</string>
+    <string name="settings_auto_backup_last">Última copia automática: %1$s</string>
+    <string name="settings_auto_backup_failed">La última copia automática no funcionó. Revisa que la carpeta siga existiendo y tenga espacio, o elígela de nuevo.</string>
+    <string name="settings_auto_backup_choose">Elegir carpeta</string>
+    <string name="settings_auto_backup_change">Cambiar carpeta</string>
+    <string name="settings_auto_backup_off">Desactivar</string>
     <string name="settings_restore_confirm_title">¿Restaurar desde la copia?</string>
     <string name="settings_restore_confirm_body">Todos los datos actuales serán reemplazados por la copia. La aplicación se cerrará al terminar — vuelve a abrirla para continuar.</string>
 
@@ -1168,6 +1175,10 @@
     <string name="course_prereq_notice">Mejor después de: %1$s</string>
     <string name="course_lesson_minutes">%1$d min</string>
     <string name="course_lesson_in_progress">en curso</string>
+    <string name="course_lesson_last_accuracy">%1$d%% la última vez</string>
+    <string name="course_retake_title">¿Hacerla otra vez?</string>
+    <string name="course_retake_body">Ya terminaste esta lección. Hacerla otra vez arma una sesión nueva con ejercicios distintos, lo que puede usar tu modelo.</string>
+    <string name="course_retake_confirm">Hacer otra vez</string>
     <string name="course_detail_overline">CURSO · TIEMPOS VERBALES</string>
     <string name="course_open_course">Abrir curso</string>
     <string name="course_progress_summary">%1$d de %2$d · %3$d%%</string>
@@ -1202,7 +1213,22 @@
     <string name="course_finish">Terminar</string>
     <string name="course_wrap_title">Lección completa</string>
     <string name="course_wrap_accuracy">%1$d de %2$d correctas</string>
-    <string name="course_feedback_loading">Viendo en qué tropezaste…</string>
+    <string name="lesson_review_kicker">Una vez más · lo que fallaste</string>
+    <string name="lesson_extra_kicker">Práctica extra · escrita por la IA</string>
+    <string name="lesson_missed_heading">PARA VOLVER A MIRAR</string>
+    <string name="lesson_you_gave">Tu respuesta: %1$s</string>
+    <string name="lesson_explain_mistakes">Explicar mis errores</string>
+    <string name="lesson_more_sentences">Más frases como estas</string>
+    <string name="lesson_ai_failed">No llegó ninguna respuesta. Revisa la conexión e inténtalo de nuevo.</string>
+    <string name="lesson_type_verb">Escribe el verbo</string>
+    <string name="lesson_choose_tense">Escribe el verbo en el tiempo que encaja</string>
+    <string name="lesson_choose">Elige la respuesta que encaja</string>
+    <string name="lesson_read">Lee la frase: ¿quién o cuándo?</string>
+    <string name="lesson_show_answer">Ver respuesta</string>
+    <string name="lesson_leave_round">Saltar el resto</string>
+    <string name="lesson_other_form">«%1$s» es %2$s, %3$s.</string>
+    <string name="lesson_regularised">Ese es el patrón regular, y este verbo no lo sigue.</string>
+    <string name="lesson_speak">Escuchar la frase</string>
     <string name="course_wrap_graduated">¡Curso completo! Se sumó un pequeño grupo de tarjetas a tus repasos para que se mantenga fresco.</string>
 
     <!-- Rellena el hueco -->

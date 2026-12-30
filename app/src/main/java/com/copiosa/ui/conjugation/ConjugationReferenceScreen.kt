@@ -94,7 +94,7 @@ fun ConjugationReferenceScreen(
         Spacer(Modifier.height(12.dp))
 
         // The pattern tabs are small enough to build up front; a search across the lexicon is not
-        // (200 verbs x 42 cells), so it stays a list of entries, each table built as its row scrolls in.
+        // (201 verbs x 42 cells), so it stays a list of entries, each table built as its row scrolls in.
         val sections = remember(tab, reference) {
             when {
                 reference == null -> emptyList()

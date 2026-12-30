@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.IncompleteCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -32,9 +33,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -77,6 +82,7 @@ fun CourseDetailScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val overview = state.overview
+    var confirmRetake by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -131,10 +137,40 @@ fun CourseDetailScreen(
             overview = overview,
             modifier = Modifier.weight(1f),
             onStartLesson = { lessonId ->
+                if (overview.opensRetake(lessonId)) {
+                    confirmRetake = lessonId
+                } else {
+                    scope.launch { onOpenSession(viewModel.startLesson(lessonId)) }
+                }
+            },
+        )
+    }
+
+    confirmRetake?.let { lessonId ->
+        RetakeDialog(
+            onDismiss = { confirmRetake = null },
+            onConfirm = {
+                confirmRetake = null
                 scope.launch { onOpenSession(viewModel.startLesson(lessonId)) }
             },
         )
     }
+}
+
+/** A finished lesson opens as a brand-new sitting, so a stray tap on one asks first. */
+@Composable
+private fun RetakeDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.course_retake_title)) },
+        text = { Text(stringResource(R.string.course_retake_body)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.course_retake_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -315,6 +351,7 @@ private fun LessonLazyList(
                     lesson = lesson,
                     standing = overview.lessonStanding(lesson.id),
                     current = lesson.id == continueAt,
+                    lastPercent = overview.lastPercent(lesson.id),
                     onClick = { onStartLesson(lesson.id) },
                 )
             }
@@ -329,6 +366,7 @@ private fun LessonLazyList(
                         lesson = lesson,
                         standing = overview.lessonStanding(lesson.id),
                         current = lesson.id == continueAt,
+                        lastPercent = overview.lastPercent(lesson.id),
                         onClick = { onStartLesson(lesson.id) },
                     )
                 }
@@ -377,6 +415,7 @@ private fun LessonRow(
     lesson: LessonDefinition,
     standing: LessonStanding,
     current: Boolean,
+    lastPercent: Int?,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -458,10 +497,11 @@ private fun LessonRow(
             )
         } else {
             Text(
-                if (standing == LessonStanding.IN_PROGRESS) {
-                    stringResource(R.string.course_lesson_in_progress)
-                } else {
-                    stringResource(R.string.course_lesson_minutes, lesson.estimatedMinutes)
+                when {
+                    standing == LessonStanding.IN_PROGRESS -> stringResource(R.string.course_lesson_in_progress)
+                    standing == LessonStanding.DONE && lastPercent != null ->
+                        stringResource(R.string.course_lesson_last_accuracy, lastPercent)
+                    else -> stringResource(R.string.course_lesson_minutes, lesson.estimatedMinutes)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (standing == LessonStanding.IN_PROGRESS) {

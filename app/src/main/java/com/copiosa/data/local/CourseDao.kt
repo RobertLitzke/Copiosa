@@ -65,12 +65,17 @@ interface CourseDao {
     )
     fun observeUnfinishedLessonSessions(lang: String): Flow<List<CourseSessionEntity>>
 
-    /** The newest unfinished sitting for a course, for the hub's "continue" affordance. */
+    /**
+     * The newest unfinished sitting of one lesson (or of a checkup, whose [lessonId] is null). Matched
+     * on the lesson, not just the course: a sitting left part-way must still be found after another
+     * lesson has been opened since, or tapping it would build a new one and lose the learner's place.
+     */
     @Query(
         "SELECT * FROM course_sessions WHERE courseId = :courseId AND targetLanguage = :lang " +
+            "AND lessonId IS :lessonId AND kind = :kind " +
             "AND status IN ('SYNTHESIZING', 'READY', 'IN_PROGRESS') ORDER BY id DESC LIMIT 1",
     )
-    suspend fun openSession(courseId: String, lang: String): CourseSessionEntity?
+    suspend fun openSession(courseId: String, lessonId: String?, kind: String, lang: String): CourseSessionEntity?
 
     @Insert
     suspend fun insertSession(row: CourseSessionEntity): Long

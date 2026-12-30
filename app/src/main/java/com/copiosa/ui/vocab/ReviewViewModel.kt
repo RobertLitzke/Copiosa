@@ -10,7 +10,9 @@ import com.copiosa.data.repository.ImageSearchRepository
 import com.copiosa.domain.model.FlashcardState
 import com.copiosa.domain.model.ReviewRating
 import com.copiosa.domain.srs.Leech
+import com.copiosa.domain.srs.ReviewQueue
 import com.copiosa.domain.srs.SpacedRepetitionScheduler
+import com.copiosa.domain.srs.comesBack
 import com.copiosa.domain.srs.isLeech
 import com.copiosa.domain.vocab.AltForms
 import com.copiosa.domain.vocab.BackNoteSplitter
@@ -121,8 +123,8 @@ data class ReviewSessionSummary(
 
 /**
  * Drives one review session of up to `limit` cards. The session is built once from the repository
- * (due cards, with new words interleaved, studying ahead if short) and held as a fixed list, so the
- * counter is stable and grading a card simply advances the index. Each grade persists the card's new
+ * (due cards, with new words interleaved, studying ahead if short) and held as a [ReviewQueue], which
+ * owns the rules for advancing, bringing a card back and undoing. Each grade persists the card's new
  * schedule + a review-log entry via [FlashcardRepository.review].
  */
 @HiltViewModel
@@ -141,8 +143,7 @@ class ReviewViewModel @Inject constructor(
      */
     private val navFreqTop: Int = savedStateHandle.get<Int>("freqTop") ?: 0
 
-    private val session = MutableStateFlow<List<FlashcardEntity>>(emptyList())
-    private val index = MutableStateFlow(0)
+    private val queue = MutableStateFlow(ReviewQueue())
     private val loading = MutableStateFlow(true)
     // Latched at build time rather than derived from the live session, which can also empty out by
     // deleting the last card mid-review — that is a finished session, not an empty one.
@@ -154,7 +155,8 @@ class ReviewViewModel @Inject constructor(
         val index: Int,
         val card: FlashcardEntity,
         val reviewLogId: Long,
-        val wasAgain: Boolean,
+        /** The grade sent the card to the back of the queue, so undoing it takes that entry off. */
+        val requeued: Boolean,
     )
 
     // LIFO of grades this session. Cleared when an edit/delete would make restoring a stale snapshot
@@ -167,7 +169,7 @@ class ReviewViewModel @Inject constructor(
         val cardId: Long,
         val rating: ReviewRating,
         val bucket: IntervalBucket,
-        /** False for a card coming back around after an "Again", so distinct-card stats count it once. */
+        /** False for a card coming back around later in the session, so distinct-card stats count it once. */
         val firstShow: Boolean,
     )
 
@@ -183,13 +185,13 @@ class ReviewViewModel @Inject constructor(
     fun dismissLeechNotice() { _leechNotice.value = null }
 
     val state: StateFlow<ReviewSessionState> =
-        combine(session, index, loading, undoDepth, builtEmpty) { cards, i, isLoading, undoable, empty ->
-            val current = cards.getOrNull(i)
+        combine(queue, loading, undoDepth, builtEmpty) { q, isLoading, undoable, empty ->
+            val current = q.current
             ReviewSessionState(
                 loading = isLoading,
                 current = current,
-                position = (i + 1).coerceAtMost(cards.size),
-                total = cards.size,
+                position = (q.index + 1).coerceAtMost(q.cards.size),
+                total = q.cards.size,
                 // Recomputed once per card advance (pure, no persistence) for the button hints.
                 previews = current?.let { repo.previewDueDates(it) } ?: emptyMap(),
                 canUndo = undoable > 0,
@@ -249,7 +251,7 @@ class ReviewViewModel @Inject constructor(
         viewModelScope.launch {
             val cards = repo.buildReviewSession(limitOverride ?: navLimit, freqTopOverride ?: navFreqTop)
             builtEmpty.value = cards.isEmpty()
-            session.value = cards
+            queue.value = ReviewQueue(cards)
             loading.value = false
         }
     }
@@ -264,8 +266,7 @@ class ReviewViewModel @Inject constructor(
         if (size !in state.value.nextSessionSizes) return
         clearUndo()
         results.value = emptyList()
-        session.value = emptyList()
-        index.value = 0
+        queue.value = ReviewQueue()
         builtEmpty.value = false
         loading.value = true
         started = false
@@ -274,12 +275,16 @@ class ReviewViewModel @Inject constructor(
 
     /**
      * Grades the current card (persisting its updated schedule from the freshest state) and advances.
-     * A card marked "Again" is re-appended to the end of the session so it comes back later this
-     * session — repeating until it's graded better, the way Anki re-shows lapsed cards.
+     * A card the grade leaves in its (re)learning steps — "Again", but also "Hard" on a lapsed card
+     * or a first "Good" on a new one — comes back later this session, repeating until it earns a
+     * real interval, the way Anki re-shows them.
      */
     fun rate(rating: ReviewRating) {
-        val i = index.value
-        val card = session.value.getOrNull(i) ?: return
+        val i = queue.value.index
+        val card = queue.value.current ?: return
+        // Decided here rather than from the saved result below: on the last card, waiting for the
+        // write would show the completion screen before the card came back.
+        val projected = repo.projectGrade(card, rating)
         // A notice is about the grade before this one; the next grade is the learner moving on.
         _leechNotice.value = null
         viewModelScope.launch {
@@ -287,7 +292,7 @@ class ReviewViewModel @Inject constructor(
             val logId = repo.review(fresh, rating)
             // Pushed here (not before the launch) so the entry carries the real log id; launches on
             // viewModelScope start in order, so undo() can't observe a half-pushed grade.
-            undoStack.addLast(UndoEntry(i, fresh, logId, wasAgain = rating == ReviewRating.AGAIN))
+            undoStack.addLast(UndoEntry(i, fresh, logId, requeued = projected.comesBack))
             undoDepth.value = undoStack.size
             results.value = results.value + GradeRecord(
                 cardId = fresh.id,
@@ -295,28 +300,21 @@ class ReviewViewModel @Inject constructor(
                 bucket = bucketOf(fresh),
                 firstShow = results.value.none { it.cardId == fresh.id },
             )
-            // The session holds pre-grade snapshots, so the copy an "Again" just re-queued still
-            // carries the schedule the card had *before* it lapsed. Refresh the copies still ahead of
-            // us or, when the card comes back around, its buttons would preview weeks out for a card
-            // that relearning will really bring back in minutes.
+            // The copy just re-queued is a projection; swap in what was saved, so that when the card
+            // comes back around its buttons preview from its real schedule.
             repo.getCard(fresh.id)?.let { graded ->
-                session.value = session.value.mapIndexed { idx, c ->
-                    if (idx > i && c.id == fresh.id) graded else c
-                }
+                queue.value = queue.value.refreshedAfter(i, graded)
                 if (graded.isLeech && Leech.crossedInto(fresh.lapses, graded.lapses)) {
                     _leechNotice.value = LeechNotice(graded.id, graded.front, graded.lapses)
                 }
             }
         }
-        if (rating == ReviewRating.AGAIN) {
-            session.value = session.value + card
-        }
-        index.value = index.value + 1
+        queue.value = queue.value.graded(projected)
     }
 
     /**
      * Takes back the most recent grade: restores the card's pre-review schedule, deletes its log
-     * entry, removes an "Again" re-queue duplicate, and steps the session back to that card.
+     * entry, removes the copy it re-queued, and steps the session back to that card.
      */
     fun undo() {
         _leechNotice.value = null
@@ -327,11 +325,8 @@ class ReviewViewModel @Inject constructor(
             // last record — drop it so the recap forgets it too.
             results.value = results.value.dropLast(1)
             repo.undoReview(entry.card, entry.reviewLogId)
-            // An "Again" grade appended its card to the session tail; LIFO order means that append is
-            // still the last element (edits/deletes clear the stack, so nothing else moved it).
-            if (entry.wasAgain) session.value = session.value.dropLast(1)
-            session.value = session.value.mapIndexed { idx, c -> if (idx == entry.index) entry.card else c }
-            index.value = entry.index
+            // Edits and deletes clear the stack, so nothing has moved the entries it refers to.
+            queue.value = queue.value.undone(entry.index, entry.card, entry.requeued)
         }
     }
 
@@ -343,15 +338,15 @@ class ReviewViewModel @Inject constructor(
 
     /** Toggles the current card's "marked" flag, persisting it and updating the in-session copy. */
     fun toggleMark() {
-        val card = session.value.getOrNull(index.value) ?: return
+        val card = queue.value.current ?: return
         val marked = !card.marked
         viewModelScope.launch { repo.setMarked(card.id, marked) }
-        session.value = session.value.map { if (it.id == card.id) it.copy(marked = marked) else it }
+        queue.value = queue.value.updated(card.id) { it.copy(marked = marked) }
     }
 
     /** Saves edits to the current card's note (text/POS/type/gender/usage-note/marked), updating both store and in-session copy. */
     fun editCard(edits: CardEdits) {
-        val card = session.value.getOrNull(index.value) ?: return
+        val card = queue.value.current ?: return
         val f = edits.front.trim()
         if (f.isEmpty()) return
         val b = edits.back.trim()
@@ -370,37 +365,32 @@ class ReviewViewModel @Inject constructor(
             )
             repo.setMarked(card.id, edits.marked)
         }
-        session.value = session.value.map {
-            if (it.id == card.id) {
-                it.copy(
-                    front = f,
-                    back = back,
-                    altForms = altForms,
-                    contextSentence = context,
-                    gender = gender,
-                    country = country,
-                    usageNote = note,
-                    partOfSpeech = edits.partOfSpeech,
-                    cardKind = edits.cardKind,
-                    marked = edits.marked,
-                )
-            } else {
-                it
-            }
+        queue.value = queue.value.updated(card.id) {
+            it.copy(
+                front = f,
+                back = back,
+                altForms = altForms,
+                contextSentence = context,
+                gender = gender,
+                country = country,
+                usageNote = note,
+                partOfSpeech = edits.partOfSpeech,
+                cardKind = edits.cardKind,
+                marked = edits.marked,
+            )
         }
     }
 
     /**
      * Deletes the current card's note mid-review — the word, in both directions. Removes every copy
-     * from the session (an "Again" grade re-appends a duplicate) and persists the delete. The index
-     * stays put, so the next card slides in.
+     * from the session (a card that came back is in it twice) and persists the delete; the next card
+     * slides in.
      */
     fun deleteCard() {
-        val card = session.value.getOrNull(index.value) ?: return
+        val card = queue.value.current ?: return
         clearUndo()
         viewModelScope.launch { repo.delete(card.id) }
-        session.value = session.value.filter { it.id != card.id }
-        if (index.value > session.value.size) index.value = session.value.size
+        queue.value = queue.value.without(card.id)
     }
 
     /**
@@ -410,15 +400,11 @@ class ReviewViewModel @Inject constructor(
      * same way deleting it from the review does.
      */
     fun refreshCurrent() {
-        val card = session.value.getOrNull(index.value) ?: return
+        val card = queue.value.current ?: return
         viewModelScope.launch {
             val fresh = repo.getCard(card.id)
-            if (fresh == null) {
-                session.value = session.value.filter { it.id != card.id }
-                if (index.value > session.value.size) index.value = session.value.size
-            } else {
-                session.value = session.value.map { if (it.id == card.id) fresh else it }
-            }
+            queue.value =
+                if (fresh == null) queue.value.without(card.id) else queue.value.updated(card.id) { fresh }
         }
     }
 
@@ -427,17 +413,17 @@ class ReviewViewModel @Inject constructor(
 
     /** Attaches a chosen image to the current card and reflects it in the in-session copy. */
     suspend fun attachImage(candidate: ImageCandidate): String {
-        val card = session.value.getOrNull(index.value) ?: error("No current card")
+        val card = queue.value.current ?: error("No current card")
         val name = imageRepo.attachImage(card.id, candidate)
-        session.value = session.value.map { if (it.id == card.id) it.copy(imageFile = name) else it }
+        queue.value = queue.value.updated(card.id) { it.copy(imageFile = name) }
         return name
     }
 
     /** Clears the current card's image. */
     fun removeImage() {
-        val card = session.value.getOrNull(index.value) ?: return
+        val card = queue.value.current ?: return
         viewModelScope.launch { repo.setImageFile(card.id, null) }
-        session.value = session.value.map { if (it.id == card.id) it.copy(imageFile = null) else it }
+        queue.value = queue.value.updated(card.id) { it.copy(imageFile = null) }
     }
 
     companion object {
